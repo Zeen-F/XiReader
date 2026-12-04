@@ -74,7 +74,7 @@ async function drainServer(server, sockets) {
 }
 
 /** Start a loopback service, or connect to the exact healthy library already running. */
-export async function startDesktopRuntime({ dataDir, vaultDir, vaultSubdir = 'Paperdesk', preferredPort = 4317 } = {}) {
+export async function startDesktopRuntime({ dataDir, vaultDir, vaultSubdir = 'Paperdesk', preferredPort = 4317, translationFetch } = {}) {
   const vault = vaultDir === undefined ? null : await getVaultConfig({ dataDir, vaultDir, vaultSubdir });
   dataDir = vault ? vault.dataDir : resolvedDataDir(dataDir);
   if (!Number.isInteger(preferredPort) || preferredPort < 0 || preferredPort > 65535) {
@@ -117,7 +117,7 @@ export async function startDesktopRuntime({ dataDir, vaultDir, vaultSubdir = 'Pa
     }
     // Desktop settings are authoritative; shell variables must not silently
     // replace the ordinary library with a production Obsidian vault.
-    application = createApp({ vaultDir: null, ...storage });
+    application = createApp({ vaultDir: null, ...storage, translationOptions: { fetchImpl: translationFetch } });
     await application.ready;
     handler = application.app;
     const baseUrl = `http://${HOST}:${server.address().port}`;

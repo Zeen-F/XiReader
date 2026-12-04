@@ -18,7 +18,8 @@ const monthAt = now => new Date(now + 8 * 60 * 60_000).toISOString().slice(0, 7)
 const allowance = provider => provider === 'azure' ? 2_000_000 : 50_000;
 const limits = current => current.provider === 'baidu' ? { maxCharacters: TIERS[current.tier].characters, maxBytes: 6000 } : { maxCharacters: 10_000, maxBytes: 40_000 };
 const configured = current => Boolean(current.api_key && (current.provider !== 'baidu' || current.app_id));
-const accountOf = current => current.provider === 'baidu' ? sha(current.app_id) : sha(JSON.stringify([current.provider, current.api_key, new URL(current.endpoint).origin]));
+const effectiveEndpoint = current => current.endpoint ?? (current.provider === 'deepl' && current.api_key ? DEEPL_ENDPOINTS[current.api_key.endsWith(':fx') ? 0 : 1] : null);
+const accountOf = current => current.provider === 'baidu' ? sha(current.app_id) : sha(JSON.stringify([current.provider, current.api_key, new URL(effectiveEndpoint(current)).origin]));
 
 /** Independent sidecar: translation never reads or changes the document DB. */
 export function registerTranslationApi({ app, dataDir, HttpError, options = {} }) {
@@ -99,7 +100,8 @@ export function registerTranslationApi({ app, dataDir, HttpError, options = {} }
     return { provider, activeProvider: active().provider, configured: ready, revision: sha(JSON.stringify([ready ? active().revision : null, current.revision])),
       appIdHint: ready && provider === 'baidu' ? '••••' + (current.app_id.length > 4 ? current.app_id.slice(-4) : '') : null,
       tier: current.tier, monthlyLimit: current.monthly_limit, month, usedCharacters: used,
-      remainingCharacters: Math.max(0, current.monthly_limit - used), ...limits(current), endpoint: current.endpoint, region: current.region, model: current.model };
+      remainingCharacters: Math.max(0, current.monthly_limit - used), ...limits(current), endpoint: effectiveEndpoint(current), region: current.region, model: current.model,
+      ...(provider === 'deepl' ? { automaticEndpoint: current.endpoint === null } : {}) };
   }
   function transaction(work) {
     const connection = db(true); connection.exec('BEGIN IMMEDIATE');
@@ -121,9 +123,9 @@ export function registerTranslationApi({ app, dataDir, HttpError, options = {} }
     let url;
     try { url = new URL(text); } catch { throw error(400, '请填写完整的翻译服务地址。'); }
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    const allowLocalHttp = local && ['deepl', 'openai-compatible'].includes(provider);
     if (url.username || url.password || text.includes('?') || text.includes('#') || /\s/u.test(text)
-      || (url.protocol !== 'https:' && !(provider === 'openai-compatible' && url.protocol === 'http:' && local))) throw error(400, '翻译地址须使用 HTTPS；仅自定义服务的本机地址允许 HTTP，且不能包含账户、查询参数或片段。');
-    if (provider === 'deepl' && !DEEPL_ENDPOINTS.includes(url.href)) throw error(400, 'DeepL 仅支持官方 Free 或 Pro 翻译地址。');
+      || (url.protocol !== 'https:' && !(url.protocol === 'http:' && allowLocalHttp))) throw error(400, '翻译地址须使用 HTTPS；DeepL 和 OpenAI 兼容服务的本机地址允许 HTTP。地址不能包含账户、查询参数或片段。');
     if (provider === 'openai-compatible' && !url.pathname.endsWith('/chat/completions')) throw error(400, '自定义服务须填写以 /chat/completions 结尾的完整地址。');
     return url.href;
   }
@@ -145,9 +147,12 @@ export function registerTranslationApi({ app, dataDir, HttpError, options = {} }
     if (!key || (provider === 'baidu' && !appId)) throw error(400, '首次配置或更换账户时，请填写对应账户及密钥。');
     let endpoint = BAIDU_ENDPOINT, region = null, model = null;
     if (provider !== 'baidu') {
-      const providedEndpoint = body.endpoint === undefined ? '' : stringField(body.endpoint, 2048, '翻译服务地址格式不正确。');
-      endpoint = endpointFor(provider, providedEndpoint || existing.endpoint || (provider === 'azure' ? AZURE_ENDPOINT : provider === 'deepl' ? DEEPL_ENDPOINTS[key.endsWith(':fx') ? 0 : 1] : ''));
-      if (existing.api_key && existing.endpoint && new URL(endpoint).origin !== new URL(existing.endpoint).origin && !suppliedKey) throw error(400, '更换翻译服务地址的主机时，请明确填写该地址对应的密钥。');
+      const providedEndpoint = body.endpoint === undefined ? existing.endpoint : stringField(body.endpoint, 2048, '翻译服务地址格式不正确。');
+      endpoint = provider === 'deepl' && !providedEndpoint ? null
+        : endpointFor(provider, providedEndpoint || existing.endpoint || (provider === 'azure' ? AZURE_ENDPOINT : ''));
+      const oldEndpoint = effectiveEndpoint(existing);
+      const newEndpoint = effectiveEndpoint({ provider, endpoint, api_key: key });
+      if (existing.api_key && oldEndpoint && new URL(newEndpoint).origin !== new URL(oldEndpoint).origin && !suppliedKey) throw error(400, '更换翻译服务地址的主机、端口或协议时，请填写该地址对应的密钥。');
       if (provider === 'azure') {
         region = body.region === undefined ? existing.region : stringField(body.region, 80, 'Azure 区域格式不正确。') || null;
         if (region && !/^[a-zA-Z0-9-]+$/.test(region)) throw error(400, 'Azure 区域格式不正确。');
@@ -229,7 +234,7 @@ export function registerTranslationApi({ app, dataDir, HttpError, options = {} }
   }
   function providerRequest(current, input) {
     const { text, from, to } = input;
-    let url = current.endpoint, headers = { 'Content-Type': 'application/json' }, body;
+    let url = effectiveEndpoint(current), headers = { 'Content-Type': 'application/json' }, body;
     if (current.provider === 'baidu') {
       const salt = randomBytes(16).toString('hex');
       const sign = createHash('md5').update(current.app_id + text + salt + current.api_key, 'utf8').digest('hex');
@@ -275,7 +280,7 @@ export function registerTranslationApi({ app, dataDir, HttpError, options = {} }
   }
   async function execute(request) {
     const { text, from, to, characters } = request.input, current = request.config, account = accountOf(current);
-    const digest = sha(JSON.stringify([current.provider, account, current.endpoint, current.model, current.region, from, to, text]));
+    const digest = sha(JSON.stringify([current.provider, account, effectiveEndpoint(current), current.model, current.region, from, to, text]));
     // v1 caches contained only Baidu entries; their source text was never stored.
     const legacyDigest = current.provider === 'baidu' ? sha(JSON.stringify([account, from, to, text])) : digest;
     while (true) {
@@ -307,7 +312,7 @@ export function registerTranslationApi({ app, dataDir, HttpError, options = {} }
       } catch (failure) {
         if (request.controller.signal.aborted || closed) throw stopError(request);
         if (failure instanceof HttpError) throw failure;
-        throw error(502, '无法取得翻译结果。本次已计入本机用量估算，不会自动重试。', 'connection');
+        throw error(502, '无法连接翻译服务，请检查网络、代理设置和请求地址。本次已计入本机用量估算，不会自动重试。', 'connection');
       }
       checkActive(request);
       const result = parseResult(current.provider, payload, request.input);

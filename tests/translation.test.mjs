@@ -344,6 +344,7 @@ test('DeepL selects the official endpoint by initial key type and uses JSON/auth
   const lib = await fixture(t); lib.setHandler(providerMock);
   const settings = (await lib.json(configUrl, 'PUT', { provider: 'deepl', apiKey: DEEPL_KEY })).settings;
   assert.equal(settings.endpoint, 'https://api-free.deepl.com/v2/translate'); assert.equal(settings.monthlyLimit, 50_000);
+  assert.equal(settings.automaticEndpoint, true);
   const result = await lib.translate('literal & Ω text'); assert.equal(result.translation.provider, 'deepl'); assert.equal(result.translation.from, 'en');
   assert.deepEqual(lib.calls[0].options.headers, { 'Content-Type': 'application/json', Authorization: 'DeepL-Auth-Key ' + DEEPL_KEY });
   assert.deepEqual(jsonCall(lib.calls[0]), { text: ['literal & Ω text'], target_lang: 'ZH' });
@@ -352,9 +353,38 @@ test('DeepL selects the official endpoint by initial key type and uses JSON/auth
   await rejected(await lib.request(configUrl, 'PUT', { provider: 'deepl', endpoint: 'https://api.deepl.com/v2/translate' }), 400);
   await lib.json(configUrl, 'PUT', { provider: 'deepl', endpoint: 'https://api.deepl.com/v2/translate', apiKey: 'synthetic-pro-key' });
   await lib.translate('Pro query'); assert.equal(lib.calls.at(-1).url, 'https://api.deepl.com/v2/translate');
-  await rejected(await lib.request(configUrl, 'PUT', { provider: 'deepl', endpoint: 'https://other.example/v2/translate', apiKey: DEEPL_KEY }), 400);
   const fresh = await fixture(t); await fresh.json(configUrl, 'PUT', { provider: 'deepl', apiKey: 'synthetic-pro-key' });
   assert.equal((await fresh.json(configUrl)).settings.endpoint, 'https://api.deepl.com/v2/translate');
+});
+
+test('DeepL custom and automatic addresses are used exactly and remain bound to their own credentials', async t => {
+  const lib = await fixture(t); lib.setHandler(providerMock);
+  const endpoint = 'https://deepl.example/relay/translate';
+  const put = patch => lib.json(configUrl, 'PUT', { provider: 'deepl', ...patch });
+  const exercise = async (url, text) => {
+    await lib.translate(text);
+    assert.equal(lib.calls.at(-1).url, url);
+    assert.equal(lib.calls.at(-1).options.redirect, 'error');
+    assert.equal(lib.calls.at(-1).options.headers.Authorization, 'DeepL-Auth-Key ' + DEEPL_KEY);
+  };
+  const custom = (await put({ apiKey: DEEPL_KEY, endpoint })).settings;
+  assert.equal(custom.automaticEndpoint, false);
+  await exercise(endpoint, 'Custom DeepL endpoint');
+  await lib.restart();
+  assert.equal((await lib.json(configUrl)).settings.endpoint, endpoint);
+  assert.equal((await put({ monthlyLimit: 200 })).settings.endpoint, endpoint);
+  await rejectedTest(await lib.request(testUrl, 'POST', { provider: 'deepl', endpoint: '' }), 400, 'configuration', [DEEPL_KEY]);
+  await rejected(await lib.request(configUrl, 'PUT', { provider: 'deepl', endpoint: 'https://deepl.example:444/relay/translate' }), 400, [DEEPL_KEY]);
+  for (const endpoint of ['http://remote.example/translate', 'https://user:password@remote.example/translate', 'https://remote.example/translate?token=x', 'https://remote.example/translate#fragment']) {
+    await rejected(await lib.request(configUrl, 'PUT', { provider: 'deepl', endpoint, apiKey: DEEPL_KEY }), 400, [DEEPL_KEY, endpoint]);
+  }
+  assert.equal(lib.calls.length, 1);
+  const local = 'http://localhost:8080/deepl';
+  await put({ apiKey: DEEPL_KEY, endpoint: local });
+  await exercise(local, 'Local DeepL relay');
+  const automatic = (await put({ apiKey: DEEPL_KEY, endpoint: '' })).settings;
+  assert.equal(automatic.automaticEndpoint, true);
+  await exercise('https://api-free.deepl.com/v2/translate', 'Back to the official service');
 });
 
 test('custom compatibility API sends a translation-only prompt and keeps model/path changes inside one account budget', async t => {

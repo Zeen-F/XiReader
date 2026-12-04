@@ -108,6 +108,41 @@ test('cross-volume recovery detects a concurrent old-handle write at rename and 
   } finally { hook.mock.restore(); restoreLink(); syncBuiltinESMExports(); }
 });
 
+test('a vault with no hard links keeps outside recovery and restores an edit through the replaced file handle', { skip: process.platform === 'win32' }, t => {
+  const { store, payload, recoveryDir, vault } = setup(t);
+  const first = store.writeDocument(payload, null);
+  const before = readFileSync(first.notePath);
+  const external = Buffer.from(before.toString().replace('# 阅读笔记', '# 云盘并发修改'));
+  const fd = fs.openSync(first.notePath, 'r+');
+  const link = fs.linkSync, rename = fs.renameSync;
+  const linkHook = t.mock.method(fs, 'linkSync', (from, to) => {
+    if ([from, to].some(file => file.startsWith(vault + path.sep))) throw Object.assign(new Error('unsupported link'), { code: 'EPERM' });
+    return link(from, to);
+  });
+  let changed = false;
+  const renameHook = t.mock.method(fs, 'renameSync', (from, to) => {
+    rename(from, to);
+    if (!changed && to === first.notePath && from.endsWith('.tmp')) {
+      changed = true;
+      fs.ftruncateSync(fd, 0);
+      fs.writeFileSync(fd, external);
+    }
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => store.writeDocument({ ...first, document: { ...first.document, last_page: 3 } }, first.token), error => {
+      assert.equal(error.code, 'VAULT_FILE_CONFLICT');
+      assert.deepEqual(readFileSync(error.recoveryPath), external);
+      return true;
+    });
+    assert.deepEqual(readFileSync(first.notePath), external);
+    assert.ok(readdirSync(recoveryDir).some(file => readFileSync(path.join(recoveryDir, file)).equals(before)));
+    assert.deepEqual(readdirSync(path.dirname(first.notePath)), [path.basename(first.notePath)]);
+  } finally {
+    fs.closeSync(fd); renameHook.mock.restore(); linkHook.mock.restore(); syncBuiltinESMExports();
+  }
+});
+
 for (const failure of ['permission', 'copy', 'flush']) test(`recovery ${failure} failure leaves the original note unchanged`, t => {
   const { store, payload, recoveryDir } = setup(t), first = store.writeDocument(payload, null), original = readFileSync(first.notePath);
   const restoreLink = crossVolumeRecovery(t, recoveryDir, () => {

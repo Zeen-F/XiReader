@@ -1,6 +1,6 @@
 import { fetch } from '../server/fetch.mjs';
 import { readAppearance } from './appearance.mjs';
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +23,16 @@ app.setPath('userData', userData);
 if (process.platform === 'win32') app.setAppUserModelId(desktopPreview ? 'com.paperdesk.shanlan.preview' : 'com.paperdesk.desktop');
 let runtime, window, ready = false, quitting = false, quitPending = false, switching = false, flushing;
 const pendingFlush = new Map();
+
+function startReaderRuntime(storage) {
+  // Keep translation traffic in its own in-memory session. Chromium applies the
+  // system proxy here without using the reading window's cookies or cache.
+  const network = session.fromPartition('paperdesk-translation', { cache: false });
+  return startDesktopRuntime({ ...storage, translationFetch(url, options) {
+    if (['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname)) return fetch(url, options);
+    return network.fetch(url, { ...options, credentials: 'omit', bypassCustomProtocolHandlers: true });
+  } });
+}
 
 ipcMain.handle('paperdesk:open-vault-note', async (event, documentId) => {
   if (event.sender !== window?.webContents || !isReaderUrl(event.sender.getURL()) || !runtime?.vaultDir
@@ -111,12 +121,12 @@ async function chooseLibrary(vaultMode = false) {
     let next;
     try {
       await previous.close();
-      next = await startDesktopRuntime(storage);
+      next = await startReaderRuntime(storage);
       await writeDesktopSettings(userData, { ...storage, port: Number(new URL(next.baseUrl).port) });
       runtime = next;
     } catch (error) {
       await next?.close().catch(() => {});
-      runtime = await startDesktopRuntime({ dataDir: previous.dataDir, vaultDir: previous.vaultDir, vaultSubdir: previous.vaultSubdir, preferredPort: Number(new URL(previous.baseUrl).port) });
+      runtime = await startReaderRuntime({ dataDir: previous.dataDir, vaultDir: previous.vaultDir, vaultSubdir: previous.vaultSubdir, preferredPort: Number(new URL(previous.baseUrl).port) });
       await window.loadURL(readerUrl(runtime.baseUrl));
       throw error;
     }
@@ -233,7 +243,7 @@ if (!app.requestSingleInstanceLock()) {
     const settings = await readDesktopSettings(userData);
     const dataDir = settings?.dataDir || path.join(userData, 'library');
     const preferredPort = process.env.PAPERDESK_DESKTOP_PORT === undefined ? (settings?.port || (desktopPreview ? 0 : 4317)) : Number(process.env.PAPERDESK_DESKTOP_PORT);
-    runtime = await startDesktopRuntime({ dataDir, preferredPort, vaultDir: settings?.vaultDir, vaultSubdir: settings?.vaultSubdir });
+    runtime = await startReaderRuntime({ dataDir, preferredPort, vaultDir: settings?.vaultDir, vaultSubdir: settings?.vaultSubdir });
     await writeDesktopSettings(userData, { dataDir: runtime.dataDir, vaultDir: runtime.vaultDir, vaultSubdir: runtime.vaultSubdir, port: Number(new URL(runtime.baseUrl).port) });
     app.setAboutPanelOptions({ applicationName: 'XiReader', applicationVersion: app.getVersion(), version: `${isMac ? 'macOS' : 'Windows'} 桌面预览版`, copyright: 'PDF、笔记与批注保存在本机。' });
     updateMenu();

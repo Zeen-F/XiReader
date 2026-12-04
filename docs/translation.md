@@ -14,7 +14,7 @@ XiReader 支持百度、微软 Azure Translator、DeepL，以及自定义 OpenAI
 | --- | --- | --- |
 | 百度通用翻译 | APPID、密钥、实际标准／高级套餐 | [开通说明](https://fanyi-api.baidu.com/access/0/1)：标准版每月 5 万字符，高级版个人认证后每月 100 万；超出按 49 元／百万字符计费 |
 | Azure Translator | API 密钥、完整翻译接口地址、按资源要求填写区域 | [请求及认证](https://learn.microsoft.com/en-us/azure/ai-services/translator/text-translation/reference/v3/translate)；默认全球接口，Azure 资源需实际选择 [F0 免费档](https://azure.microsoft.com/en-us/pricing/details/translator/)才能使用每月 200 万字符免费量 |
-| DeepL | API 密钥、账户对应的免费／付费接口地址 | [认证说明](https://developers.deepl.com/docs/getting-started/auth)；当前 Developer 是总计 100 万字符试用，不按月恢复，[套餐说明](https://support.deepl.com/hc/zh-cn/articles/360021200939-DeepL-API-%E8%AE%A1%E5%88%92) |
+| DeepL | API 密钥、自动选择、官方 Free／Pro 或自定义请求地址 | [认证说明](https://developers.deepl.com/docs/getting-started/auth)；当前 Developer 是总计 100 万字符试用，不按月恢复，[套餐说明](https://support.deepl.com/hc/zh-cn/articles/360021200939-DeepL-API-%E8%AE%A1%E5%88%92) |
 | 自定义（OpenAI 兼容） | 完整 Chat Completions 地址、API 密钥、模型名 | 使用 [Chat Completions 格式](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)；无需使用 OpenAI 官方服务，但你的服务必须兼容此协议。没有统一免费量，价格及权限由该服务决定 |
 
 上述权益按 2026-10-07 官方规则核对，可能调整，以服务商控制台为准。XiReader 的本机字符上限是请求保护，不等于剩余免费量或账单估计；模型接口往往按 token 计费，字符数不能换算成准确费用。DeepL 和自定义的默认月度上限是本机保护值，不代表平台每月免费。
@@ -22,9 +22,10 @@ XiReader 支持百度、微软 Azure Translator、DeepL，以及自定义 OpenAI
 ### 接口地址
 
 - Azure 默认：`https://api.cognitive.microsofttranslator.com/translate`。区域资源可能需要区域请求头；专用资源可填写服务商给出的完整翻译路径，不能只填域名。
-- DeepL：`https://api-free.deepl.com/v2/translate` 或 `https://api.deepl.com/v2/translate`，须与账户匹配。默认可依据密钥类型确定；接口选项不是在软件里升级账户。
-- 自定义地址须是完整路径，例如 `https://your-api.example/v1/chat/completions`，模型名采用你在服务商处已开通的名称。程序不猜测模型、不自动选更贵的模型、不调用工具。
-- 外部地址要求 HTTPS；本机兼容服务可使用 `http://127.0.0.1:端口/v1/chat/completions`。地址不能含用户名、密码、查询参数或片段。改变地址主机时必须重新填写密钥，避免将旧凭据自动发送给新服务；不跟随重定向。
+- DeepL 官方地址为 `https://api-free.deepl.com/v2/translate` 和 `https://api.deepl.com/v2/translate`。默认按密钥类型自动选择。若你使用兼容 DeepL 翻译 API 的服务，在“DeepL 接口”中选择“自定义请求地址”，填入完整翻译路径和对应密钥。
+- OpenAI 官方密钥可在“自定义（OpenAI 兼容）”中使用。填入 `https://api.openai.com/v1/chat/completions` 和 API 项目已开通的模型。其他 OpenAI 兼容服务填写自己的完整 `/chat/completions` 地址和模型名。
+- 远程接口使用 HTTPS。自定义 DeepL 或 OpenAI 兼容服务在本机回环地址上可使用 HTTP。地址不能含用户名、密码、查询参数或片段。更换协议、主机或端口时，须重新填写该地址对应的密钥。接口重定向会停止本次请求。
+- 桌面版的外部翻译请求沿用操作系统代理。自定义本机回环地址由 XiReader 直接连接。
 
 ## 手动逐段与划词翻译
 

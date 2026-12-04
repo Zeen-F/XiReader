@@ -7,8 +7,20 @@ import { hasConfirmedTranslationProfile } from './translation-profile.mjs';
 const ALLOWANCE = { standard: 50000, advanced: 1000000 };
 const keyOf = selection => selection?.kind !== 'region' && selection?.quote ? JSON.stringify([selection.documentId, selection.page, selection.quote]) : selection?.kind === 'region' ? 'region' : '';
 const PROVIDERS = { baidu: '百度翻译', azure: 'Azure Translator', deepl: 'DeepL', 'openai-compatible': '自定义（OpenAI 兼容）' };
-const defaults = (provider = 'baidu') => ({ provider, appId: '', apiKey: '', tier: 'standard', monthlyLimit: provider === 'azure' ? '2000000' : '50000', endpoint: provider === 'azure' ? 'https://api.cognitive.microsofttranslator.com/translate' : '', region: '', model: '' });
-const formFrom = settings => ({ ...defaults(settings.provider), tier: settings.tier, monthlyLimit: String(settings.monthlyLimit), endpoint: settings.endpoint || defaults(settings.provider).endpoint, region: settings.region || '', model: settings.model || '' });
+const DEEPL_FREE = 'https://api-free.deepl.com/v2/translate';
+const DEEPL_PRO = 'https://api.deepl.com/v2/translate';
+const defaults = (provider = 'baidu') => ({ provider, appId: '', apiKey: '', tier: 'standard', monthlyLimit: provider === 'azure' ? '2000000' : '50000', endpoint: provider === 'azure' ? 'https://api.cognitive.microsofttranslator.com/translate' : '', deeplEndpoint: '', region: '', model: '' });
+function formFrom(settings) {
+  const form = defaults(settings.provider);
+  const endpoint = settings.endpoint || form.endpoint;
+  let deeplEndpoint = '';
+  if (settings.provider === 'deepl' && endpoint && !settings.automaticEndpoint) {
+    deeplEndpoint = [DEEPL_FREE, DEEPL_PRO].includes(endpoint) ? endpoint : 'custom';
+  }
+  return { ...form, tier: settings.tier, monthlyLimit: String(settings.monthlyLimit),
+    endpoint: settings.provider === 'deepl' && deeplEndpoint !== 'custom' ? '' : endpoint,
+    deeplEndpoint, region: settings.region || '', model: settings.model || '' };
+}
 const limitFor = form => form.provider === 'baidu' ? ALLOWANCE[form.tier] : 10000000;
 const blankForm = defaults();
 
@@ -91,7 +103,11 @@ const Translation = forwardRef(function Translation({ documentId, page, selectio
     if (!form.monthlyLimit.trim() || !Number.isSafeInteger(monthlyLimit) || monthlyLimit < 0 || monthlyLimit > limitFor(form)) throw new Error('请输入允许范围内的整数上限，0 表示暂停发送。');
     const body = { provider: form.provider, monthlyLimit };
     if (form.provider === 'baidu') { body.tier = form.tier; if (form.appId.trim()) body.appId = form.appId.trim(); }
-    else { body.endpoint = form.endpoint.trim(); if (form.provider === 'azure') body.region = form.region.trim(); if (form.provider === 'openai-compatible') body.model = form.model.trim(); }
+    else {
+      body.endpoint = form.provider === 'deepl' && form.deeplEndpoint !== 'custom' ? form.deeplEndpoint : form.endpoint.trim();
+      if (form.provider === 'azure') body.region = form.region.trim();
+      if (form.provider === 'openai-compatible') body.model = form.model.trim();
+    }
     if (form.apiKey.trim()) body.apiKey = form.apiKey.trim();
     return body;
   };
@@ -155,10 +171,12 @@ const Translation = forwardRef(function Translation({ documentId, page, selectio
         <p className="translation-account" role="status">{settingsBusy && !settings ? '正在读取设置…' : settings?.configured ? `${PROVIDERS[form.provider]} · 已配置${form.provider === 'baidu' ? ` · APP ID ${settings.appIdHint}` : ' · 已保存密钥'}` : '尚未配置翻译账号'}</p>
         <div className={form.provider === 'baidu' ? 'translation-form-grid' : ''}>{form.provider === 'baidu' && <label>APP ID<input aria-label="百度 APP ID" autoComplete="off" spellCheck="false" value={form.appId} onChange={event => updateForm(value => ({ ...value, appId: event.target.value }))} placeholder={settings?.configured ? '留空保留当前账号' : '填写百度 APP ID'} disabled={settingsBusy}/></label>}<label>API Key<input type="password" aria-label="翻译 API Key" autoComplete="new-password" value={form.apiKey} onChange={event => updateForm(value => ({ ...value, apiKey: event.target.value }))} placeholder={settings?.configured ? '留空保留该服务的已存密钥' : '填写该服务的 API Key'} disabled={settingsBusy}/></label></div>
         {form.provider === 'baidu' ? <><label>百度账号版本<select aria-label="百度账号版本" value={form.tier} disabled={settingsBusy} onChange={event => { const tier = event.target.value; updateForm(value => ({ ...value, tier, monthlyLimit: String(value.monthlyLimit.trim() && Number.isSafeInteger(Number(value.monthlyLimit)) && Number(value.monthlyLimit) >= 0 ? Math.min(Number(value.monthlyLimit), ALLOWANCE[tier]) : ALLOWANCE[tier]) })); }}><option value="standard">标准版 · 每月 5 万字符</option><option value="advanced">高级版 · 每月 100 万字符</option></select></label><p className="translation-help">按百度已开通的版本选择；此处不会为账号升级。</p></> : <>
-          {form.provider === 'deepl' ? <label>DeepL 接口<select aria-label="DeepL 接口" value={form.endpoint} disabled={settingsBusy} onChange={event => updateForm(value => ({ ...value, endpoint: event.target.value }))}><option value="">按密钥类型自动选择</option><option value="https://api-free.deepl.com/v2/translate">API Free · api-free.deepl.com</option><option value="https://api.deepl.com/v2/translate">API · api.deepl.com</option></select></label> : <label>完整 API 地址<input type="url" aria-label="完整 API 地址" autoComplete="off" spellCheck="false" value={form.endpoint} placeholder={form.provider === 'azure' ? 'https://api.cognitive.microsofttranslator.com/translate' : 'https://your-service.example/v1/chat/completions'} disabled={settingsBusy} onChange={event => updateForm(value => ({ ...value, endpoint: event.target.value }))}/></label>}
+          {form.provider === 'deepl' && <label>DeepL 接口<select aria-label="DeepL 接口" value={form.deeplEndpoint} disabled={settingsBusy} onChange={event => updateForm(value => ({ ...value, deeplEndpoint: event.target.value }))}><option value="">按密钥类型自动选择</option><option value={DEEPL_FREE}>API Free · api-free.deepl.com</option><option value={DEEPL_PRO}>API · api.deepl.com</option><option value="custom">自定义请求地址</option></select></label>}
+          {(form.provider !== 'deepl' || form.deeplEndpoint === 'custom') && <label>{form.provider === 'deepl' ? '自定义请求地址' : '完整 API 地址'}<input type="url" autoComplete="off" spellCheck="false" value={form.endpoint} placeholder={form.provider === 'deepl' ? 'https://your-service.example/v2/translate' : form.provider === 'azure' ? 'https://api.cognitive.microsofttranslator.com/translate' : 'https://api.openai.com/v1/chat/completions'} required={form.provider !== 'azure'} disabled={settingsBusy} onChange={event => updateForm(value => ({ ...value, endpoint: event.target.value }))}/></label>}
           {form.provider === 'azure' && <label>Azure 区域（可选）<input aria-label="Azure 区域" value={form.region} disabled={settingsBusy} placeholder="与 Azure 资源一致，例如 eastasia" onChange={event => updateForm(value => ({ ...value, region: event.target.value }))}/></label>}
           {form.provider === 'openai-compatible' && <label>模型名称<input aria-label="模型名称" value={form.model} disabled={settingsBusy} required placeholder="填写该服务实际提供的模型名称" onChange={event => updateForm(value => ({ ...value, model: event.target.value }))}/></label>}
-          <p className="translation-help">填写完整接口地址。远程地址必须是 HTTPS，仅自定义服务的本机 localhost 可用 HTTP。更换接口域名时，请重新填写密钥。</p>
+          {form.provider === 'openai-compatible' && <p className="translation-help">使用 OpenAI 官方密钥时，填写 https://api.openai.com/v1/chat/completions 和项目已开通的模型名称。</p>}
+          {(form.provider !== 'deepl' || form.deeplEndpoint === 'custom') && <p className="translation-help">{form.provider === 'deepl' ? '该地址须兼容 DeepL 翻译 API。' : ''}远程接口须使用 HTTPS。{form.provider !== 'azure' ? '本机地址可用 HTTP。' : ''}更换主机、端口或协议时，请填写对应密钥。</p>}
         </>}
         <label>本机月度上限（字符）<input type="number" aria-label="本机月度上限" inputMode="numeric" min="0" max={limitFor(form)} step="1" value={form.monthlyLimit} disabled={settingsBusy} onChange={event => updateForm(value => ({ ...value, monthlyLimit: event.target.value }))}/></label>
         {settings && <div className="translation-usage"><strong>本机用量估算 · {settings.month}</strong><span>已用 {settings.usedCharacters.toLocaleString()} 字符 · 本机剩余 {settings.remainingCharacters.toLocaleString()} 字符</span><span>单次最多 {settings.maxCharacters.toLocaleString()} 字符 / {settings.maxBytes.toLocaleString()} 字节，不会截断选文。</span></div>}
