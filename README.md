@@ -6,9 +6,9 @@
 
 XiReader 原名纸间 Paperdesk。macOS 应用名为 `XiReader.app`，Windows 入口为 `Paperdesk.exe`。已有文献库、插件标识和 `PAPERDESK_*` 配置继续沿用。
 
-## 1.2.0-beta.7 预览版
+## 1.2.0-beta.8 预览版
 
-本版将统一 Codex 阅读侧栏、Obsidian 文件夹浏览和逐项目录页码校正整合到同一版本。同一路径上的 PDF 被替换后，其他文献仍可打开。核对提示并确认对应版本后，可以重新关联该 PDF。下载入口和源码运行方法见下文。
+本版改善 Google Drive 桌面同步目录中 Obsidian 知识库的笔记和批注保存。桌面翻译沿用系统代理，DeepL 支持自定义请求地址。使用 Google Drive 的测试者可按 [写入验证步骤](docs/history/1.2.0-beta.8.md#验证-google-drive-写入) 核对本地读回和云端同步。
 
 ## 统一 Codex 阅读会话
 
@@ -32,13 +32,13 @@ XiReader 原名纸间 Paperdesk。macOS 应用名为 `XiReader.app`，Windows �
 
 ## 下载、启动与升级
 
-**1.2.0-beta.7** 提供以下安装包，无需编译源码。[下载版本与校验值](https://github.com/Zeen-F/XiReader/releases/tag/v1.2.0-beta.7) 以 Release 页面实际提供的文件为准。
+**1.2.0-beta.8** 提供以下安装包，无需编译源码。[下载版本与校验值](https://github.com/Zeen-F/XiReader/releases/tag/v1.2.0-beta.8) 以 Release 页面实际提供的文件为准。
 
 | 入口 | 使用方法 |
 | --- | --- |
-| [Windows x64 ZIP](https://github.com/Zeen-F/XiReader/releases/download/v1.2.0-beta.7/Paperdesk-1.2.0-beta.7-win-x64.zip) | 完整解压到固定应用目录，打开 `Paperdesk.exe`；无需 Node.js。整个目录是一套应用，不能只复制 EXE。 |
-| [macOS ARM64 DMG](https://github.com/Zeen-F/XiReader/releases/download/v1.2.0-beta.7/Paperdesk-1.2.0-beta.7-mac-arm64.dmg) | 将发布包中的 `XiReader.app` 拖入「应用程序」；无需 Node.js。当前预览包尚未经过 Apple 签名或公证。 |
-| [本机浏览器 ZIP](https://github.com/Zeen-F/XiReader/releases/download/v1.2.0-beta.7/Paperdesk-1.2.0-beta.7-browser.zip) | 安装 Node.js 24+，在解压目录运行 `npm ci --omit=dev`、`npm start`，打开 `http://127.0.0.1:4317`；PowerShell 使用 `npm.cmd`。 |
+| [Windows x64 ZIP](https://github.com/Zeen-F/XiReader/releases/download/v1.2.0-beta.8/Paperdesk-1.2.0-beta.8-win-x64.zip) | 完整解压到固定应用目录并打开 `Paperdesk.exe`。桌面包已包含运行环境。 |
+| [macOS ARM64 DMG](https://github.com/Zeen-F/XiReader/releases/download/v1.2.0-beta.8/Paperdesk-1.2.0-beta.8-mac-arm64.dmg) | 将 `XiReader.app` 拖入「应用程序」。桌面包已包含运行环境。预览包尚未经过 Apple 签名或公证。 |
+| [本机浏览器 ZIP](https://github.com/Zeen-F/XiReader/releases/download/v1.2.0-beta.8/Paperdesk-1.2.0-beta.8-browser.zip) | 安装 Node.js 24+，在解压目录运行 `npm ci --omit=dev` 和 `npm start`，然后打开 `http://127.0.0.1:4317`。PowerShell 使用 `npm.cmd`。 |
 
 发布页另有 macOS ARM64 应用 ZIP。Windows 包未签名，macOS 包未签名／公证；首次启动按系统提示核对来源。Windows、macOS 和浏览器包的校验清单分别为 `SHA256SUMS-win`、`SHA256SUMS`、`SHA256SUMS-browser`。当前未提供 Intel Mac、Windows ARM64、Linux 或移动端安装包。
 
