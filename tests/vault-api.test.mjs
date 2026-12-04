@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { createApp } from '../server/app.mjs';
@@ -123,6 +125,39 @@ test('vault files are authoritative; notes, geometry, classifications, retry and
   assert.equal((await(await h.request('/search?q=Reading')).json()).results.some(result=>result.source==='text'),true);
   assert.equal(await readFile(path.join(h.dataDir,'keep-local-secret.txt'),'utf8'),'local-only-secret');
   const names=await readdir(path.join(h.vaultDir,'Paperdesk'),{recursive:true});assert.ok(!names.some(name=>/sqlite|\.incoming|recoveries/.test(name)));
+});
+
+test('a writable vault that refuses hard links can save notes, annotations and conflict copies', async t => {
+  const h = await harness(t);
+  const inVault = file => `${file}`.startsWith(h.vaultDir + path.sep);
+  const link = fs.linkSync;
+  let refused = 0;
+  const fault = t.mock.method(fs, 'linkSync', (source, dest) => {
+    if (!inVault(source) && !inVault(dest)) return link(source, dest);
+    refused++;
+    throw Object.assign(new Error('cloud filesystem does not implement hard links'), { code: 'ENOTSUP' });
+  });
+  syncBuiltinESMExports();
+  try {
+    const doc = await h.upload();
+    const endpoint = `/documents/${doc.id}`;
+    const first = await h.request(endpoint, 'PATCH', { notesZh: '同步目录中的笔记', expectedNotesRevision: doc.notesRevision });
+    assert.equal(first.status, 200, await first.clone().text());
+    const added = await h.request(`${endpoint}/annotations`, 'POST', { page: 1, kind: 'region', rects: [{ x: .12, y: .14, width: .3, height: .2 }], color: 'green', comment: '保存到同步目录', requestId: randomUUID() });
+    assert.equal(added.status, 201, await added.clone().text());
+    const originalNote = await readFile(h.notePath(doc.id), 'utf8');
+    const conflict = await h.request(endpoint, 'PATCH', { notesZh: '保留冲突草稿', expectedNotesRevision: doc.notesRevision });
+    assert.equal(conflict.status, 409);
+    assert.equal((await conflict.json()).conflictPreserved, true);
+    assert.equal(await readFile(h.notePath(doc.id), 'utf8'), originalNote);
+    assert.equal(await readFile(path.join(h.vaultDir, ...h.defaultPdfPath.split('/'))).then(hash), hash(sample));
+    await h.stop();
+    await h.start();
+    const reopened = await (await h.request(endpoint)).json();
+    assert.equal(reopened.document.notesZh, '同步目录中的笔记');
+    assert.equal(reopened.annotations[0].comment, '保存到同步目录');
+    assert.ok(refused >= 4);
+  } finally { fault.mock.restore(); syncBuiltinESMExports(); }
 });
 
 test('external Markdown edits read back, stale saves preserve both, and corrupt/missing notes are not treated as empty',async t=>{

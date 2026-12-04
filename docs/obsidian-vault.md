@@ -47,6 +47,8 @@ npm start
 
 `PAPERDESK_DATA_DIR` 在此模式下指定**知识库外的本机缓存与翻译设置目录**，不再是 PDF 与笔记的正式位置。省略时，程序在系统用户数据目录的 `Paperdesk/vault-cache/` 下按库身份选择独立缓存。即使通过符号链接指向知识库内部，缓存位置也会被拒绝。不要把不同知识库指向同一个缓存。
 
+Google Drive 用户可在“文件 → 打开 Obsidian 仓库”选择 Drive 桌面客户端提供的本机知识库目录。当前账号需要能在该目录创建和修改文件。XiReader 将笔记、批注和书签写入 `Paperdesk/Notes/`，Drive 客户端负责同步；请等同步完成后再换设备编辑同一篇笔记。虚拟盘无法创建硬链接时，XiReader 使用经过核验的库外恢复副本。操作与权限说明见 [云盘保存](vault-cross-volume-recovery.md) 和 [Google Drive 的串流与镜像模式](https://support.google.com/drive/answer/13401938)。
+
 服务继续只监听 `127.0.0.1`；存储模式不会新增网络上传或 AI 调用。翻译与 Codex 共享仍须由用户主动发起，并沿用原有内容边界。
 
 ## 正式文件与本机缓存

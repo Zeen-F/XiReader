@@ -226,7 +226,7 @@ export function createPaperdeskMcpServer(rawProfile, { readProfile } = {}) {
     }
     const settings = result.settings;
     if (!settings || !['baidu', 'azure', 'deepl', 'openai-compatible'].includes(settings.provider) || typeof settings.configured !== 'boolean' || !['standard', 'advanced'].includes(settings.tier)) throw new BridgeError('翻译服务返回了不完整的数据。', 502);
-    const _meta = { translationSettings: pick(settings, ['provider', 'activeProvider', 'configured', 'appIdHint', 'tier', 'monthlyLimit', 'month', 'usedCharacters', 'remainingCharacters', 'maxCharacters', 'maxBytes', 'endpoint', 'region', 'model']) };
+    const _meta = { translationSettings: pick(settings, ['provider', 'activeProvider', 'configured', 'appIdHint', 'tier', 'monthlyLimit', 'month', 'usedCharacters', 'remainingCharacters', 'maxCharacters', 'maxBytes', 'endpoint', 'automaticEndpoint', 'region', 'model']) };
     if (operation === 'translate') {
       if (typeof result.translation?.translatedText !== 'string') throw new BridgeError('翻译服务返回了不完整的数据。', 502);
       _meta.translation = pick(result.translation, ['provider', 'translatedText', 'from', 'to', 'cached', 'characters']);

@@ -33,6 +33,12 @@ test('real separate-volume vault saves, fails closed and rebuilds reading positi
   fs.mkdirSync(path.join(vaultDir, '.obsidian'), { recursive: true });
   const probe = path.join(vaultBase, 'volume-probe'); fs.writeFileSync(probe, 'synthetic');
   assert.throws(() => fs.linkSync(probe, path.join(cacheBase, 'volume-probe')), { code: 'EXDEV' }, 'The test must use genuinely different volumes');
+  let supportsLocalLinks = true;
+  try { fs.linkSync(probe, path.join(vaultBase, 'volume-probe-link')); }
+  catch (error) {
+    assert.ok(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'].includes(error.code), `Unexpected same-volume link error: ${error.code}`);
+    supportsLocalLinks = false;
+  }
   const start = async () => {
     runtime = createApp({ vaultDir, dataDir }); await runtime.ready;
     server = runtime.app.listen(0, '127.0.0.1'); await once(server, 'listening');
@@ -57,11 +63,11 @@ test('real separate-volume vault saves, fails closed and rebuilds reading positi
   response = await request(route, { notesZh: '# Synthetic saved note\n', notesEn: '', expectedNotesRevision: saved.notesRevision });
   assert.equal(response.status, 200, await response.clone().text());
   assert.ok(fs.readdirSync(recovery).some(name => name.endsWith('.md')));
-  assert.ok(fs.readdirSync(path.dirname(note)).some(name => name.endsWith('.paperdesk-recovery')));
+  assert.equal(fs.readdirSync(path.dirname(note)).some(name => name.endsWith('.paperdesk-recovery')), supportsLocalLinks);
   await stop();
   for (const name of ['paperdesk.sqlite', 'paperdesk.sqlite-wal', 'paperdesk.sqlite-shm']) fs.rmSync(path.join(dataDir, name), { force: true });
   await start();
   const reopened = (await (await request(route)).json()).document;
   assert.equal(reopened.lastPage, 3); assert.equal(reopened.notesZh, '# Synthetic saved note\n');
-  t.diagnostic('Verified native EXDEV, failed-save preservation, retry, note save and restart/index reconstruction from synthetic vault Markdown.');
+  t.diagnostic(`Verified native EXDEV, ${supportsLocalLinks ? 'retained hard links' : 'snapshot-only recovery'}, failed-save preservation, retry, note save and index reconstruction.`);
 });

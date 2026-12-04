@@ -26,6 +26,7 @@ class VaultError extends Error {
 }
 const invalid = message => { throw new VaultError(message); };
 const fileConflict = message => { throw new VaultError(message, 'VAULT_FILE_CONFLICT'); };
+const linkUnavailable = error => ['EXDEV', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EPERM', 'EMLINK'].includes(error.code);
 function guard(work) {
   try { return work(); }
   catch (error) {
@@ -33,7 +34,7 @@ function guard(work) {
     const cloudReadFailure = process.platform === 'win32' && ['UNKNOWN', 'EIO'].includes(error.code)
       && ['open', 'read'].includes(error.syscall);
     const failure = new VaultError(cloudReadFailure
-      ? '无法读取知识库文件。若使用 iCloud 或 OneDrive，请在资源管理器中选择“始终保留在此设备上”，等待下载完成后重试；当前草稿和原文件已保留。'
+      ? '无法读取知识库文件。若使用 Google Drive、iCloud 或 OneDrive，请先将文件设为离线可用，等待下载完成后重试；当前草稿和原文件已保留。'
       : 'Obsidian 文件读写失败，请检查文件权限和磁盘状态；请保留当前草稿并核对原文件。');
     failure.cause = error; throw failure;
   }
@@ -257,6 +258,25 @@ function generatedMarkdown(state, noteRelativeDir) {
   return `${START}## Paperdesk 批注\n\n此区域由 Paperdesk 维护；请在上方正文编辑阅读笔记。\n\n${state.annotations.map(row => annotationMarkdown(row, pdfLink(state, noteRelativeDir))).join('\n')}${bookmarks}${STATE_START}${scalar(state)}${STATE_END}${END}`;
 }
 function signature(stat) { return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`; }
+function removeTemporary(file) {
+  try { unlinkSync(file); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+}
+function flushFile(file) {
+  const fd = openSync(file, constants.O_RDWR | (constants.O_NOFOLLOW || 0));
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+}
+function linkOrCopyExclusive(source, destination) {
+  try { linkSync(source, destination); return; }
+  catch (error) { if (!linkUnavailable(error)) throw error; }
+  copyFileSync(source, destination, constants.COPYFILE_EXCL);
+  const copied = signature(lstatSync(destination));
+  try { flushFile(destination); }
+  catch (error) {
+    const current = lstatSync(destination, { throwIfNoEntry: false });
+    if (current && signature(current) === copied) removeTemporary(destination);
+    throw error;
+  }
+}
 function futureDirectory(requested) {
   let current = path.resolve(requested);
   const missing = [];
@@ -406,18 +426,16 @@ export function createVaultStore({ vaultDir, subdir = 'Paperdesk', recoveryDir }
         } finally { closeSync(fd); }
       });
     }
-    function preserveCreatedFile(file) {
+    function ensureRecoveryDirectory() {
       mkdirSync(recoveryRoot, { recursive: true, mode: 0o700 });
       if (lstatSync(recoveryRoot).isSymbolicLink() || !lstatSync(recoveryRoot).isDirectory()
         || inside(canonical, realpathSync.native(recoveryRoot))) invalid('恢复目录必须是知识库之外的真实文件夹。');
+    }
+    function preserveCreatedFile(file) {
+      ensureRecoveryDirectory();
       const originalName = path.basename(file).replace(/^\./, '').replace(/\.[0-9a-f-]+\.rollback$/, '');
       const backup = path.join(recoveryRoot, `import-${randomUUID()}-${originalName}`);
-      try { linkSync(file, backup); }
-      catch (error) {
-        // A selected vault can be on a different volume from the local cache.
-        if (error.code !== 'EXDEV') throw error;
-        copyFileSync(file, backup, constants.COPYFILE_EXCL);
-      }
+      linkOrCopyExclusive(file, backup);
       return backup;
     }
     function removeCreatedFile(file, matches) {
@@ -435,7 +453,7 @@ export function createVaultStore({ vaultDir, subdir = 'Paperdesk', recoveryDir }
         unlinkSync(quarantine);
       } catch (error) {
         // Exclusive restoration never replaces a newly created external file.
-        try { linkSync(quarantine, file); unlinkSync(quarantine); } catch { /* Keep the quarantined original if restoration is blocked. */ }
+        try { linkOrCopyExclusive(quarantine, file); unlinkSync(quarantine); } catch { /* Keep the quarantined original if restoration is blocked. */ }
         throw error;
       }
     }
@@ -504,46 +522,42 @@ export function createVaultStore({ vaultDir, subdir = 'Paperdesk', recoveryDir }
         removeCreatedFile(notePath(record.document.id), file => markdown(file).token === record.token);
       });
     }
-    function recoveryLink(file) {
-      // Hardlinks keep the replaced inode: an editor holding an open descriptor
-      // can still finish its write without destroying the recovery copy.
-      mkdirSync(recoveryRoot, { recursive: true, mode: 0o700 });
-      if (lstatSync(recoveryRoot).isSymbolicLink() || !lstatSync(recoveryRoot).isDirectory()
-        || inside(canonical, realpathSync.native(recoveryRoot))) invalid('恢复目录必须是知识库之外的真实文件夹。');
-      const saved = path.join(recoveryRoot, `${path.basename(file, '.md')}-${Date.now()}-${randomUUID()}.md`);
-      try { linkSync(file, saved); }
-      catch (error) {
-        try {
-          if (error.code !== 'EXDEV') throw error;
-          // A copy alone cannot observe writes through an editor's old handle
-          // after the atomic rename. Retain that inode on its original volume;
-          // the non-.md suffix keeps this internal link out of the note index.
-          const retained = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.paperdesk-recovery`);
-          checkedPath(canonical, retained, { missing: true });
-          linkSync(file, retained);
-          const partial = `${saved}.partial`;
-          let copyReady = false, copyFd;
-          try {
-            copyFileSync(retained, partial, constants.COPYFILE_EXCL); copyReady = true;
-            copyFd = openSync(partial, constants.O_RDWR | (constants.O_NOFOLLOW || 0));
-            fsyncSync(copyFd); closeSync(copyFd); copyFd = undefined;
-            if (digest(readFileSync(partial)) !== digest(readFileSync(retained))) fileConflict('Obsidian 正在编辑原文件，请重新读取后合并保存。');
-            // Publish the flushed snapshot exclusively on the recovery volume.
-            linkSync(partial, saved);
-          } finally {
-            if (copyFd !== undefined) closeSync(copyFd);
-            if (copyReady) unlinkSync(partial);
-          }
-          // Keep this link even after success: an already-open external handle
-          // may finish writing later. Conflict checks/restoration use this inode.
-          return retained;
-        } catch (cause) {
-          if (cause instanceof VaultError) throw cause;
-          const failure = new VaultError('无法创建可恢复的 Markdown 原文件副本，本次保存已停止，请检查恢复目录权限与所在磁盘。');
-          failure.cause = cause; throw failure;
-        }
+    function recoveryPath(file) {
+      return path.join(recoveryRoot, `${path.basename(file, '.md')}-${Date.now()}-${randomUUID()}.md`);
+    }
+    function writeRecoverySnapshot(source, saved, expectedToken) {
+      const partial = `${saved}.partial`;
+      copyFileSync(source, partial, constants.COPYFILE_EXCL);
+      try {
+        flushFile(partial);
+        if (digest(readFileSync(partial)) !== expectedToken) fileConflict('Obsidian 正在编辑原文件，请重新读取后合并保存。');
+        linkOrCopyExclusive(partial, saved);
+      } finally { removeTemporary(partial); }
+    }
+    function prepareRecovery(file, expectedToken, watchOriginal = true) {
+      ensureRecoveryDirectory();
+      const saved = recoveryPath(file);
+      try { linkSync(file, saved); return { path: saved }; }
+      catch (error) { if (!linkUnavailable(error)) throw error; }
+
+      // Across volumes, retain the original inode where possible. Virtual
+      // drives can reject local hard links too, so fall back to a checked copy.
+      const retained = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.paperdesk-recovery`);
+      checkedPath(canonical, retained, { missing: true });
+      let source = file;
+      try { linkSync(file, retained); source = retained; }
+      catch (error) { if (!linkUnavailable(error)) throw error; }
+
+      // On POSIX, keep the replaced inode readable until the save finishes.
+      // Windows providers can refuse replacing an open file.
+      const original = source === file && watchOriginal && process.platform !== 'win32' ? openFile(file) : undefined;
+      try {
+        writeRecoverySnapshot(source, saved, expectedToken);
+        return { path: source === file ? saved : retained, original };
+      } catch (error) {
+        if (original !== undefined) closeSync(original);
+        throw error;
       }
-      return saved;
     }
     function replaceMarkdown(file, source, expectedToken) {
       if (Buffer.byteLength(source, 'utf8') > MAX_MARKDOWN_BYTES) invalid('Paperdesk Markdown 文件过大，请拆分正文或批注；原文件未被覆盖。');
@@ -551,36 +565,50 @@ export function createVaultStore({ vaultDir, subdir = 'Paperdesk', recoveryDir }
       const previous = markdown(file, true);
       if ((previous?.token ?? null) !== expectedToken) fileConflict('Obsidian 文件已被修改，请读取最新内容后合并；本次保存未覆盖原文件。');
       const temp = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`);
-      let fd, backup;
+      let fd, backup, tempReady = false;
       try {
         checkedPath(canonical, temp, { missing: true });
-        fd = openSync(temp, 'wx', 0o600); writeFileSync(fd, source, 'utf8'); fsyncSync(fd); closeSync(fd); fd = undefined;
+        fd = openSync(temp, 'wx', 0o600); tempReady = true;
+        writeFileSync(fd, source, 'utf8'); fsyncSync(fd); closeSync(fd); fd = undefined;
         const nextToken = digest(Buffer.from(source, 'utf8'));
         if (previous) {
-          backup = recoveryLink(file);
-          if (digest(readFileSync(backup)) !== expectedToken || markdown(file).token !== expectedToken) fileConflict('Obsidian 正在编辑此文件，请重新读取后合并保存。');
+          backup = prepareRecovery(file, expectedToken);
+          if (digest(readFileSync(backup.path)) !== expectedToken || markdown(file).token !== expectedToken) fileConflict('Obsidian 正在编辑此文件，请重新读取后合并保存。');
           checkedPath(canonical, file);
           renameSync(temp, file);
-          if (digest(readFileSync(backup)) !== expectedToken) {
+          const original = readFileSync(backup.original ?? backup.path);
+          if (digest(original) !== expectedToken) {
+            let retained = backup.path;
+            if (backup.original !== undefined) {
+              retained = recoveryPath(file);
+              const archived = openSync(retained, 'wx', 0o600);
+              try { writeFileSync(archived, original); fsyncSync(archived); } finally { closeSync(archived); }
+            }
             if (markdown(file).token === nextToken) {
-              recoveryLink(file);
-              const restore = `${temp}.restore`; linkSync(backup, restore); renameSync(restore, file);
+              prepareRecovery(file, nextToken, false);
+              const restore = `${temp}.restore`;
+              let restoreReady = false;
+              try {
+                linkOrCopyExclusive(retained, restore); restoreReady = true;
+                if (markdown(file).token === nextToken) renameSync(restore, file);
+              } finally { if (restoreReady) removeTemporary(restore); }
             }
             const error = new VaultError('Obsidian 在保存期间修改了原文件，已保留恢复副本，请重新读取并合并。', 'VAULT_FILE_CONFLICT');
-            error.recoveryPath = backup; throw error;
+            error.recoveryPath = retained; throw error;
           }
         } else {
           // Exclusive creation avoids replacing a note created by another editor.
-          try { linkSync(temp, file); } catch (error) {
+          try { linkOrCopyExclusive(temp, file); } catch (error) {
             if (error.code === 'EEXIST') fileConflict('Obsidian 已创建同名文件，请先读取并核对内容；本次保存未覆盖它。');
             throw error;
           }
-          unlinkSync(temp);
         }
+        if (markdown(file).token !== nextToken) fileConflict('保存后读回的文件版本已改变，请重新读取并合并。');
         return nextToken;
       } finally {
         if (fd !== undefined) closeSync(fd);
-        try { unlinkSync(temp); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+        if (backup?.original !== undefined) closeSync(backup.original);
+        if (tempReady) removeTemporary(temp);
       }
     }
     function writeDocument({ document, annotations, annotationRequests = [], positionWriters = [], bookmarks, pdfSource }, expectedToken) {

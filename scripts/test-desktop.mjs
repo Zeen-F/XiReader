@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { access, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -85,6 +86,46 @@ async function chooseLibrary(directory) {
   }, directory);
 }
 
+async function checkTranslationNetwork() {
+  const tunnels = [], localRequests = [];
+  const proxy = createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    localRequests.push({ url: request.url, authorization: request.headers.authorization, body: JSON.parse(Buffer.concat(chunks)) });
+    response.setHeader('Content-Type', 'application/json');
+    response.end(JSON.stringify({ translations: [{ text: '桌面试译成功', detected_source_language: 'EN' }] }));
+  });
+  proxy.on('connect', (request, socket) => {
+    tunnels.push({ url: request.url, authorization: request.headers.authorization });
+    socket.end('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
+  });
+  proxy.listen(0, '127.0.0.1');
+  await once(proxy, 'listening');
+  const address = `127.0.0.1:${proxy.address().port}`;
+  try {
+    await application.evaluate(({ session }, address) => session.fromPartition('paperdesk-translation').setProxy({
+      mode: 'fixed_servers', proxyRules: address, proxyBypassRules: '<-loopback>',
+    }), address);
+    const tryTranslation = body => fetch(baseUrl + '/api/translation/test', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000),
+    });
+    const unreachable = await tryTranslation({ provider: 'openai-compatible', endpoint: 'https://api.openai.com/v1/chat/completions', apiKey: 'synthetic-openai-test', model: 'fixture-model' });
+    assert.equal(unreachable.status, 502);
+    assert.equal((await unreachable.json()).category, 'connection');
+    assert.deepEqual(tunnels, [{ url: 'api.openai.com:443', authorization: undefined }]);
+    const local = await tryTranslation({ provider: 'deepl', endpoint: `http://${address}/deepl`, apiKey: 'synthetic-deepl-test' });
+    assert.equal(local.status, 200, await local.clone().text());
+    assert.equal((await local.json()).test.translatedText, '桌面试译成功');
+    assert.deepEqual(localRequests, [{ url: '/deepl', authorization: 'DeepL-Auth-Key synthetic-deepl-test', body: { text: ['Hello, Paperdesk.'], target_lang: 'ZH', source_lang: 'EN' } }]);
+    assert.equal(tunnels.length, 1, 'A local translation address must bypass the proxy');
+    console.log('PASS: desktop uses its network proxy for the official OpenAI endpoint and sends loopback DeepL directly');
+  } finally {
+    proxy.closeAllConnections();
+    await new Promise(resolve => proxy.close(resolve));
+    await application.evaluate(({ session }) => session.fromPartition('paperdesk-translation').setProxy({ mode: 'system' }));
+  }
+}
+
 try {
   await mkdir(artifactDir, { recursive: true });
   let page = await launch();
@@ -102,6 +143,7 @@ try {
   assert.equal(await page.evaluate(async () => (await navigator.permissions.query({ name: 'clipboard-write' })).state), 'granted');
   assert.equal(await page.evaluate(async () => (await navigator.permissions.query({ name: 'clipboard-read' })).state), 'denied');
   console.log(`PASS: ${label} desktop starts with bundled Node ${security.node} and an isolated sandboxed window`);
+  await checkTranslationNetwork();
 
   const imported = page.waitForResponse(response => response.url() === baseUrl + '/api/documents' && response.request().method() === 'POST');
   await page.getByLabel('选择 PDF 文件').setInputFiles(path.join(root, 'public/examples/reading-demo.pdf'));

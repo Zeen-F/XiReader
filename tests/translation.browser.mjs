@@ -21,8 +21,8 @@ export function translationTestOptions() {
         assert.equal(body.length, 1);
         return Response.json([{ detectedLanguage: { language: 'en' }, translations: [{ text: translated(body[0].Text, endpoint.searchParams.get('to')), to: endpoint.searchParams.get('to') }] }]);
       }
-      if (['api-free.deepl.com', 'api.deepl.com'].includes(endpoint.hostname)) {
-        assert.equal(endpoint.pathname, '/v2/translate'); assert.equal(body.text.length, 1);
+      if (options.headers.Authorization?.startsWith('DeepL-Auth-Key ')) {
+        assert.ok(['/v2/translate', '/deepl/translate'].includes(endpoint.pathname)); assert.equal(body.text.length, 1);
         return Response.json({ translations: [{ text: translated(body.text[0], body.target_lang), detected_source_language: 'EN' }] });
       }
       assert.ok(endpoint.pathname.endsWith('/chat/completions'), 'Only the synthetic OpenAI-compatible adapter may reach this branch');
@@ -348,12 +348,21 @@ export async function translationWorkflow({ context, base, onTranslationPreview 
     await expect(settings.getByLabel('DeepL 接口', { exact: true })).toHaveValue('');
     await settings.getByLabel('翻译 API Key', { exact: true }).fill(deeplKey);
     await saveProfile();
-    await expect(settings.getByLabel('DeepL 接口', { exact: true })).toHaveValue('https://api-free.deepl.com/v2/translate');
+    await expect(settings.getByLabel('DeepL 接口', { exact: true })).toHaveValue('');
+    const deepLAddress = 'https://translation.example.test/deepl/translate';
+    await settings.getByLabel('DeepL 接口', { exact: true }).selectOption('custom');
+    await settings.getByLabel('自定义请求地址', { exact: true }).fill(deepLAddress);
+    await settings.getByLabel('翻译 API Key', { exact: true }).fill(deeplKey);
+    await settings.getByRole('button', { name: '测试翻译', exact: true }).click();
+    await expect(settings.getByRole('region', { name: '翻译测试结果', exact: true })).toContainText('测试成功');
+    assert.equal((await json('/translation/settings')).settings.endpoint, 'https://api-free.deepl.com/v2/translate');
+    await saveProfile();
+    await expect(settings.getByLabel('自定义请求地址', { exact: true })).toHaveValue(deepLAddress);
     await settings.getByRole('button', { name: '关闭翻译设置', exact: true }).click();
     const deeplQuote = await selectText(); await page.getByRole('button', { name: '翻译', exact: true }).click(); await page.getByRole('button', { name: '确认发送选文', exact: true }).click();
     await expect(result.getByRole('textbox', { name: '翻译原文', exact: true })).toHaveValue(deeplQuote);
     await expect(result.getByRole('textbox', { name: '译文', exact: true })).toHaveValue(`测试译文：${deeplQuote}`);
-    await expect(result).toContainText('DeepL');
+    await expect(result).toContainText(deepLAddress);
     await result.getByRole('button', { name: '关闭翻译结果', exact: true }).click();
     await page.getByRole('button', { name: '翻译设置', exact: true }).click();
     await chooseProvider('azure');
