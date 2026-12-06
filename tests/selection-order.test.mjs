@@ -74,3 +74,37 @@ test('single-column page with wide lines is never falsely split into columns', (
   ];
   assert.deepEqual(orderTextItems(items).map(item => item.id), ['p1', 'p2', 'p3', 'p4', 'p5', 'p6']);
 });
+
+test('skewed IEEE scanned page where a 46%-wide left-column line leans slightly past splitX keeps left and right columns strictly separated', () => {
+  // Reproduces real 1989 IEEE JSSC scan: text box width ~720 (x=80..800), height=17,
+  // right-column Fig. 2 caption starts at x=442, and one skewed left-column line
+  // ("This section analyzes...") leans 3px right to x=440 while most left lines end ~431.
+  const items = [
+    { id: 'lTop1', x: 80, y: 30, width: 350, height: 17 },
+    { id: 'lTop2', x: 80, y: 52, width: 348, height: 17 },
+    { id: 'lTop3', x: 80, y: 74, width: 351, height: 17 },
+    { id: 'rFig2', x: 442, y: 200, width: 350, height: 14 },
+    { id: 'lHead', x: 110, y: 320, width: 290, height: 17 },
+    { id: 'rFreq1', x: 452, y: 300, width: 340, height: 17 },
+    { id: 'rFreq2', x: 444, y: 322, width: 350, height: 17 },
+    { id: 'lSec1', x: 80, y: 378, width: 360, height: 17 }, // leans to x=440 (46%+ of width!)
+    { id: 'rFreq3', x: 445, y: 344, width: 348, height: 17 },
+    { id: 'lSec2', x: 80, y: 400, width: 352, height: 17 },
+    { id: 'rFreq4', x: 445, y: 366, width: 348, height: 17 },
+    { id: 'lSec3', x: 80, y: 422, width: 350, height: 17 },
+    { id: 'lSec4', x: 80, y: 444, width: 350, height: 17 },
+    { id: 'lManu', x: 85, y: 700, width: 340, height: 13 },
+    { id: 'rWhere', x: 443, y: 620, width: 350, height: 17 },
+    { id: 'rSolv', x: 443, y: 690, width: 350, height: 17 },
+    // True full-width copyright footer crossing both sides substantially
+    { id: 'ieeeFooter', x: 260, y: 840, width: 360, height: 14 },
+  ];
+
+  const ordered = orderTextItems(items).map(item => item.id);
+  const leftIds = ['lTop1', 'lTop2', 'lTop3', 'lHead', 'lSec1', 'lSec2', 'lSec3', 'lSec4', 'lManu'];
+  const rightIds = ['rFig2', 'rFreq1', 'rFreq2', 'rFreq3', 'rFreq4', 'rWhere', 'rSolv'];
+  const maxLeft = Math.max(...leftIds.map(id => ordered.indexOf(id)));
+  const minRight = Math.min(...rightIds.map(id => ordered.indexOf(id)));
+  assert.ok(maxLeft < minRight, `Left column must stay contiguous before right column; got ${JSON.stringify(ordered)}`);
+  assert.equal(ordered.at(-1), 'ieeeFooter');
+});

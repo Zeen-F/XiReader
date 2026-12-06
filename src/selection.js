@@ -82,6 +82,29 @@ function mergeVerticalBands(lines, height) {
   return bands;
 }
 
+function isTrueSpanningItem(item, splitX, pageWidth) {
+  const leftReach = splitX - item.x;
+  const rightReach = item.x + item.width - splitX;
+  const minReach = pageWidth * 0.08;
+  return leftReach >= minReach && rightReach >= minReach;
+}
+
+function perRowColumnGaps(leftLines, rightLines) {
+  const gaps = [];
+  const leftBoxes = leftLines.map(line => boundsOf(line));
+  const rightBoxes = rightLines.map(line => boundsOf(line));
+  for (const lb of leftBoxes) {
+    for (const rb of rightBoxes) {
+      const overlap = Math.min(lb.y + lb.height, rb.y + rb.height) - Math.max(lb.y, rb.y);
+      if (overlap >= Math.min(lb.height, rb.height) * 0.35) {
+        const gap = rb.x - (lb.x + lb.width);
+        if (gap >= 0) gaps.push(gap);
+      }
+    }
+  }
+  return gaps;
+}
+
 function findColumnSplitWithSpanning(items, box, height) {
   if (items.length < 6 || box.width <= 0) return null;
   const minX = box.x + box.width * 0.32;
@@ -109,14 +132,13 @@ function findColumnSplitWithSpanning(items, box, height) {
       else crossing.push(item);
     }
     if (left.length < 3 || right.length < 3) continue;
-    const maxCrossingItems = Math.max(4, Math.floor(items.length * 0.18));
+    const maxCrossingItems = Math.max(4, Math.floor(items.length * 0.22));
     if (crossing.length > maxCrossingItems) continue;
 
     const a = boundsOf(left);
     const b = boundsOf(right);
-    const gutter = b.x - (a.x + a.width);
-    const minGutter = Math.max(height * 0.55, box.width * 0.01);
-    if (gutter < minGutter) continue;
+    const globalGutter = b.x - (a.x + a.width);
+    if (globalGutter < 0) continue;
     if (a.width < box.width * 0.16 || b.width < box.width * 0.16) continue;
 
     const overlap = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
@@ -126,16 +148,23 @@ function findColumnSplitWithSpanning(items, box, height) {
     const leftLines = lineGroups(left);
     const rightLines = lineGroups(right);
     if (leftLines.length < 2 || rightLines.length < 2) continue;
-    if (gutter < Math.max(height * 1.1, box.width * 0.02) && (leftLines.length < 3 || rightLines.length < 3)) continue;
 
-    const crossingLines = crossing.length ? lineGroups(crossing) : [];
-    if (crossingLines.length > Math.max(3, Math.floor((leftLines.length + rightLines.length) * 0.25))) continue;
+    const rowGaps = perRowColumnGaps(leftLines, rightLines);
+    const effectiveGutter = rowGaps.length >= 2 ? median(rowGaps) : globalGutter;
+    const minGutter = Math.max(height * 0.38, box.width * 0.008);
+    if (effectiveGutter < minGutter) continue;
+    if (effectiveGutter < Math.max(height * 1.1, box.width * 0.02) && (leftLines.length < 3 || rightLines.length < 3)) continue;
 
     const splitX = (a.x + a.width + b.x) / 2;
+    const trueSpanning = crossing.filter(item => isTrueSpanningItem(item, splitX, box.width));
+    const skewedSingleCol = crossing.length - trueSpanning.length;
+    const trueSpanningLines = trueSpanning.length ? lineGroups(trueSpanning) : [];
+    if (trueSpanningLines.length > Math.max(3, Math.floor((leftLines.length + rightLines.length) * 0.25))) continue;
+
     const centerPenalty = Math.abs(splitX - centerX) / box.width;
-    const score = crossingLines.length * 1000 - gutter * 2 + centerPenalty * 20;
+    const score = trueSpanningLines.length * 1000 + skewedSingleCol * 40 - effectiveGutter * 2 + centerPenalty * 20;
     if (!best || score < best.score) {
-      best = { splitX, left, right, crossing, crossingLines, score };
+      best = { splitX, left, right, crossing, trueSpanning, score };
     }
   }
   return best;
@@ -160,10 +189,10 @@ function readingBlocks(items, depth = 0) {
     const [left, right] = splitAt(items, 'x', vertical.at);
     return [...readingBlocks(left, depth + 1), ...readingBlocks(right, depth + 1)];
   }
-  // IEEE/academic OCR pages often have tight gutters (<2.5%) or centered figure
-  // captions / footers that bridge the center while staggered columns or shared
-  // paragraph gaps would cause horizontal cuts to interleave left & right columns.
-  // Peel true spanning bands first and order each pure two-column band left→right.
+  // IEEE/academic OCR pages often have tight gutters (<2.5%), scan skew where a
+  // single-column line leans slightly past splitX, or centered figure captions /
+  // footers that bridge both columns. Peel only true full-width spanning bands
+  // and keep each left/right column strictly contiguous.
   const spanned = findColumnSplitWithSpanning(items, box, height);
   if (spanned) {
     if (!spanned.crossing.length) {
@@ -172,12 +201,10 @@ function readingBlocks(items, depth = 0) {
     const columnar = [...spanned.left, ...spanned.right];
     const spanning = [];
     for (const item of spanned.crossing) {
-      const cy = item.y + item.height / 2;
-      const overlapsColumns = columnar.some(col => cy >= col.y && cy <= col.y + col.height);
-      if (item.width < box.width * 0.35 && overlapsColumns) {
-        columnar.push(item);
-      } else {
+      if (isTrueSpanningItem(item, spanned.splitX, box.width)) {
         spanning.push(item);
+      } else {
+        columnar.push(item);
       }
     }
     if (!spanning.length) {
