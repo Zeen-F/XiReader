@@ -1,6 +1,7 @@
 import KnowledgeExport from './KnowledgeExport';
+import CommandPalette from './CommandPalette.jsx';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { BookOpen, Plus, Search, Upload, FileText, ArrowUpRight, Download, X, Highlighter, MessageSquare, Check, Trash2, Pencil, Library, LockKeyhole, LoaderCircle, ArrowRight, PanelRightClose, PanelRightOpen, PanelLeftClose, PanelLeftOpen, ScanLine, Languages } from 'lucide-react';
+import { BookOpen, Plus, Search, Upload, FileText, ArrowUpRight, Download, X, Highlighter, MessageSquare, Check, Trash2, Pencil, Library, LockKeyhole, LoaderCircle, ArrowRight, PanelRightClose, PanelRightOpen, PanelLeftClose, PanelLeftOpen, ScanLine, Languages, Copy } from 'lucide-react';
 import Reader from './Reader.jsx';
 import { workspacePanels } from './reading-workspace-state.mjs';
 import { useReadingPaneResize, useWorkspaceWidth } from './ReadingPaneResize.jsx';
@@ -61,6 +62,11 @@ export default function App() {
   const [loading,setLoading]=useState(true),[opening,setOpening]=useState(false),[importing,setImporting]=useState(false),[toast,setToast]=useState(null),[dragging,setDragging]=useState(false),[exporting,setExporting]=useState(false);
   const [desktopSwitching,setDesktopSwitching]=useState(false);
   const [knowledgeDraft,setKnowledgeDraft]=useState(null);
+  const [commandOpen,setCommandOpen]=useState(false);
+  const [themeState,setThemeState]=useState('paper');
+  const themeToggleRef=useRef(null);
+  const [paletteMeta,setPaletteMeta]=useState({documentId:null,toc:[],bookmarks:[]});
+  const [annFilter,setAnnFilter]=useState('all'),[annColor,setAnnColor]=useState('all');
   const [sourceFocus,setSourceFocus]=useState(null),[historyState,setHistoryState]=useState({back:false,forward:false,index:-1,length:0});
   const readingHistory=useRef(null),openController=useRef(null),sourceLinkHandler=useRef(null);
   if(!readingHistory.current)readingHistory.current=createReadingHistory();
@@ -190,7 +196,7 @@ export default function App() {
         ...(options.verifySource?{verifySource:true}:{}),find:options.find||''};
       if(targetPage!==undefined)readingPositionRef.current.restore(data.document);
       rememberNavigation(target,{historyIndex:options.historyIndex});
-      if(currentIdRef.current!==id){setChatAnnotation(null);setChatTarget(null);}
+      if(currentIdRef.current!==id){setChatAnnotation(null);setChatTarget(null);setAnnFilter('all');setAnnColor('all');}
       currentIdRef.current=id;setCurrent(data.document);setAnnotations(data.annotations);commitPage(requested,id);
       setSelection(null);window.getSelection()?.removeAllRanges();setFind(target.find);setFocused(options.annotationId||null);
       setSourceFocus(rects?{documentId:id,page:requested,rects,captureId:options.captureId}:null);setFocusTick(t=>t+1);
@@ -241,9 +247,23 @@ export default function App() {
     return()=>{clearTimeout(timer);controller.abort();};
   },[query]);
   useEffect(()=>{
-    const handler=e=>{if((e.metaKey||e.ctrlKey)&&e.key==='k'&&!window.document.querySelector('[aria-modal="true"]')){e.preventDefault();setReadingFocus(false);setActiveAuxiliary('library');if(window.document.getElementById('library-panel')?.classList.contains('collapsed')){librarySearchPending.current=true;setShowLibrary(true);}else window.document.getElementById('library-search')?.focus();}};
+    const handler=e=>{
+      if(window.document.querySelector('[aria-modal="true"]'))return;
+      if((e.metaKey||e.ctrlKey)&&!e.shiftKey&&e.key.toLowerCase()==='k'){e.preventDefault();setCommandOpen(true);}
+      else if((e.metaKey||e.ctrlKey)&&e.shiftKey&&e.key.toLowerCase()==='f'){e.preventDefault();setReadingFocus(false);setActiveAuxiliary('library');if(window.document.getElementById('library-panel')?.classList.contains('collapsed')){librarySearchPending.current=true;setShowLibrary(true);}else window.document.getElementById('library-search')?.focus();}
+    };
     window.addEventListener('keydown',handler);return()=>window.removeEventListener('keydown',handler);
   },[]);
+  useEffect(()=>{
+    if(!commandOpen||!current?.id||paletteMeta.documentId===current.id)return;
+    let alive=true;
+    Promise.all([
+      api(`/documents/${encodeURIComponent(current.id)}/toc`).then(r=>r.items||[]).catch(()=>[]),
+      api(`/documents/${encodeURIComponent(current.id)}/bookmarks`).then(r=>r.bookmarks||[]).catch(()=>[]),
+    ]).then(([toc,bookmarks])=>{if(alive)setPaletteMeta({documentId:current.id,toc,bookmarks});});
+    return()=>{alive=false;};
+  },[commandOpen,current?.id,paletteMeta.documentId]);
+  const focusLibrarySearch=()=>{setReadingFocus(false);setActiveAuxiliary('library');if(window.document.getElementById('library-panel')?.classList.contains('collapsed')){librarySearchPending.current=true;setShowLibrary(true);}else window.document.getElementById('library-search')?.focus();};
   useEffect(()=>{try{localStorage.setItem('paperdesk-library-collapsed',String(!showLibrary));}catch{}if(showLibrary&&!readingFocus&&librarySearchPending.current){librarySearchPending.current=false;window.document.getElementById('library-search')?.focus();}},[showLibrary,readingFocus,activeAuxiliary]);
   const visiblePanels=workspacePanels({library:showLibrary,notes:Boolean(current)&&showNotes,navigation:Boolean(current)&&tocOpen},{focused:readingFocus,width:viewportWidth,active:activeAuxiliary});
   const toggleLibrary=()=>{setActiveAuxiliary(visiblePanels.library?'none':'library');if(visiblePanels.library){setShowLibrary(false);requestAnimationFrame(()=>window.document.querySelector('.library-toggle')?.focus());}else{setReadingFocus(false);setShowLibrary(true);}};
@@ -313,6 +333,41 @@ export default function App() {
     if(!bookmarkNavigationAllowed())return;
     if(!current||draft.documentId!==current.id||draft.selection.page>current.pageCount){notify('草稿的文献或页码不再有效，请在历史草稿中核对评论。');return;}
     rememberNavigation({documentId:current.id,page:draft.selection.page,pdfSha256:current.pdfSha256,find:''});setSourceFocus(null);setFocused(null);setFind('');commitPage(draft.selection.page);setSelection({...draft.selection,restored:true});newDraftRef.current=draft;setComment(draft.comment);setColor(draft.color);setModal(true);
+  };
+  const quickHighlight=async(targetSelection,chosenColor)=>{
+    if(annotationBusy||!targetSelection||!current||targetSelection.documentId!==current.id)return;
+    if(targetSelection.rects.length>200){notify('选中的内容过长，请分段添加高亮。');return;}
+    setAnnotationBusy(true);
+    try{
+      const body={page:targetSelection.page,kind:targetSelection.kind,quote:targetSelection.quote||'',rects:targetSelection.rects,comment:'',color:chosenColor,requestId:crypto.randomUUID()};
+      const data=await trackAnnotation(api(`/documents/${current.id}/annotations`,{method:'POST',body:JSON.stringify(body)}));
+      if(currentIdRef.current!==current.id)return;
+      setAnnotations(as=>[...as.filter(a=>a.id!==data.annotation.id),data.annotation]);
+      setSelection(null);setFocused(data.annotation.id);window.getSelection()?.removeAllRanges();
+      const colorNames={yellow:'黄色',green:'绿色',pink:'粉色'};
+      notify(`已添加${colorNames[chosenColor]||''}高亮。`,'success');
+    }catch(err){notify(`快速高亮未保存：${err.message}`);}
+    finally{setAnnotationBusy(false);}
+  };
+  const copyCitation=async item=>{
+    if(!current||!item)return;
+    const text=item.kind==='region'||!item.quote?.trim()
+      ?`${current.title}，PDF 第 ${item.page} 页（区域批注）`
+      :`“${item.quote.trim()}”（${current.title}，PDF 第 ${item.page} 页）`;
+    try{await navigator.clipboard.writeText(text);notify('已复制带页码引文。','success');}
+    catch{notify('无法写入剪贴板，请检查系统权限。');}
+  };
+  const sendAnnotationToKnowledge=annotation=>{
+    if(!vaultMode||!current||!annotation)return;
+    setKnowledgeDraft({documentId:current.id,page:annotation.page,rects:annotation.rects,quote:annotation.quote||'',initialComment:annotation.comment||''});
+  };
+  const sendCodexToKnowledge=({turn,item})=>{
+    if(!vaultMode||!current||!turn||!item?.text)return;
+    const anchor=turn.snapshot?.annotation?annotations.find(a=>a.id===turn.snapshot.annotation.id):null;
+    const rects=anchor?.rects?.length?anchor.rects:[{x:0.04,y:0.04,width:0.92,height:0.92}];
+    const quote=anchor?.quote||turn.snapshot?.selection?.quote||'';
+    const targetPage=anchor?.page||turn.snapshot?.page||page;
+    setKnowledgeDraft({documentId:current.id,page:targetPage,rects,quote,initialComment:`Codex AI 解读 · PDF 第 ${targetPage} 页（请核对原文）：\n\n${item.text}`});
   };
   const createAnnotation=async()=>{
     if(annotationBusy||!selection||!current||selection.documentId!==current.id)return;
@@ -438,7 +493,7 @@ export default function App() {
     <input ref={input} className="hidden-input" type="file" accept=".pdf,application/pdf" multiple aria-label="选择 PDF 文件" onChange={e=>importFiles(e.target.files)}/>
     <aside id="library-panel" style={shelf.style} className={`sidebar library-sidebar ${visiblePanels.library?'':'collapsed'}`} aria-label="文献栏" inert={modal||!visiblePanels.library||undefined} onKeyDown={event=>{if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();toggleLibrary();}}}>
       <button className="pane-close library-pane-close icon-button" aria-label="关闭文献栏" onClick={toggleLibrary}><X size={17}/></button>
-      <LibraryPanel documents={documents} currentId={current?.id} loading={loading} importing={importing} query={query} onQuery={setQuery} onClearSearch={()=>{setQuery('');setFind('');}} onImport={()=>input.current?.click()} onDemo={demo} storageMode={storage?.mode} onChooseVaultPdf={openVaultPicker} vaultBusy={documentBusy} vaultInventory={vaultInventory} onVaultPdfOpen={openVaultPdfFromLibrary} onAcceptReplacement={acceptReplacement} onVaultRetry={()=>void refreshVaultPdfs().catch(()=>{})} onOpen={openFromLibrary} onRefresh={refreshLibrary} onFolderChange={folderChanged} searchCount={searching?'…':results.length+matchingVaultPdfs.length+matchingLinkedVaultPdfs.length} searchDocumentIds={results.map(result=>result.documentId)} searchResults={<>{searching?<p className="library-empty">正在检索…</p>:results.length?results.map((r,i)=><button className={`search-result ${current?.id===r.documentId?'active':''}`} key={`${r.documentId}-${r.source}-${r.page}-${i}`} disabled={documentBusy} onClick={()=>searchJump(r)}><span className="result-source">{sourceNames[r.source]||'正文'} · 第 {r.page||1} 页</span><b>{r.title}</b><span className="result-snippet"><MarkedText text={r.snippet} query={query.trim()}/></span><ArrowUpRight className="result-arrow" size={14}/></button>):matchingVaultPdfs.length||matchingLinkedVaultPdfs.length?null:<p className="library-empty">没有找到“{query}”<small>试试更短的关键词。扫描件暂不支持全文搜索。</small></p>}{results.length>=100&&<p className="library-empty">仅显示前 100 条，请缩小搜索范围。</p>}</>}/>
+      <LibraryPanel documents={documents} currentId={current?.id} loading={loading} importing={importing} query={query} onQuery={setQuery} onClearSearch={()=>{setQuery('');setFind('');}} onImport={()=>input.current?.click()} onDemo={demo} storageMode={storage?.mode} onChooseVaultPdf={openVaultPicker} vaultBusy={documentBusy} vaultInventory={vaultInventory} onVaultPdfOpen={openVaultPdfFromLibrary} onAcceptReplacement={acceptReplacement} onVaultRetry={()=>void refreshVaultPdfs().catch(()=>{})} onOpen={openFromLibrary} onRefresh={refreshLibrary} onFolderChange={folderChanged} onOpenCommandPalette={()=>setCommandOpen(true)} onThemeState={setThemeState} themeToggleRef={themeToggleRef} searchCount={searching?'…':results.length+matchingVaultPdfs.length+matchingLinkedVaultPdfs.length} searchDocumentIds={results.map(result=>result.documentId)} searchResults={<>{searching?<p className="library-empty">正在检索…</p>:results.length?results.map((r,i)=><button className={`search-result ${current?.id===r.documentId?'active':''}`} key={`${r.documentId}-${r.source}-${r.page}-${i}`} disabled={documentBusy} onClick={()=>searchJump(r)}><span className="result-source">{sourceNames[r.source]||'正文'} · 第 {r.page||1} 页</span><b>{r.title}</b><span className="result-snippet"><MarkedText text={r.snippet} query={query.trim()}/></span><ArrowUpRight className="result-arrow" size={14}/></button>):matchingVaultPdfs.length||matchingLinkedVaultPdfs.length?null:<p className="library-empty">没有找到“{query}”<small>试试更短的关键词。扫描件暂不支持全文搜索。</small></p>}{results.length>=100&&<p className="library-empty">仅显示前 100 条，请缩小搜索范围。</p>}</>}/>
       {shelf.separator}
     </aside>
     <main className="main-workspace" inert={modal||undefined}>
@@ -448,18 +503,62 @@ export default function App() {
         <Reader readingSnapshotRef={readingSnapshotRef} document={current} page={page} onPage={changePage} annotations={annotations} selection={selection} onSelection={setSelection} selectionLocked={opening||Boolean(knowledgeDraft)||modal||translationSettingsOpen||storageOpen||vaultPickerOpen||vaultPreparing||desktopSwitching} find={find} focusedAnnotation={focused} sourceFocus={sourceFocus} onDismissSource={dismissSourceFocus} historyState={historyState} onHistory={travelHistory} focusTick={focusTick} tocOpen={visiblePanels.navigation} onToggleToc={toggleToc} onBookmarkStateChange={bookmarksChanged}/>
         <aside id="notes-panel" style={notebook.style} className={`notes-panel ${visiblePanels.notes?'':'collapsed'}`} aria-label="笔记与批注" inert={opening||!visiblePanels.notes||undefined} onKeyDown={event=>{if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();toggleNotes();}}}>
           {notebook.separator}
-          <div className="workspace-context-heading"><span><BookOpen size={13}/> 阅读工作区</span><button className="icon-button small" aria-label="关闭阅读工作区" onClick={toggleNotes}><X size={15}/></button></div>
-          <div className="panel-tabs" role="tablist" aria-label="阅读工作区内容" onKeyDown={tabKeyboard}>{[['codex','Codex',MessageSquare],['annotations','批注',Highlighter],['notes','笔记',Pencil]].map(([value,label,Icon])=><button key={value} id={`tab-${value}`} role="tab" aria-selected={tab===value} aria-controls={`content-${value}`} tabIndex={tab===value?0:-1} className={tab===value?'selected':''} onClick={()=>setTab(value)}><Icon size={14}/> {label}{value==='annotations'&&<span>{annotations.length}</span>}</button>)}</div>
+          <div className="v2-rail-header">
+            <div className="panel-tabs" role="tablist" aria-label="阅读工作区内容" onKeyDown={tabKeyboard}>{[['codex','Codex',MessageSquare],['annotations','批注',Highlighter],['notes','笔记',Pencil]].map(([value,label,Icon])=><button key={value} id={`tab-${value}`} role="tab" aria-selected={tab===value} aria-controls={`content-${value}`} tabIndex={tab===value?0:-1} className={tab===value?'selected':''} onClick={()=>setTab(value)}><Icon size={13}/> {label}{value==='annotations'&&<span>{annotations.length}</span>}</button>)}</div>
+            <button className="icon-button small" aria-label="关闭阅读工作区" onClick={toggleNotes}><X size={15}/></button>
+          </div>
           <div id="content-notes" role="tabpanel" aria-labelledby="tab-notes" hidden={tab!=='notes'} className={tab==='notes'?'panel-content':'panel-content invisible'}>{libraryId?<Notes key={`${libraryId}:${current.id}`} libraryId={libraryId} ref={notesRef} document={current} onSaved={savedDoc} onError={notify} onDirtyChange={notesDirtyChanged} storageMode={storage?.mode} onOpenCodexSource={openCodexSource}/>:<p className="panel-loading" role="status">正在核对资料库身份；确认前笔记只读。</p>}</div>
-          <div id="content-codex" role="tabpanel" aria-labelledby="tab-codex" hidden={tab!=='codex'} className={tab==='codex'?'panel-content thread-panel-content':'panel-content invisible'}>{libraryId&&<CodexChat active={tab==='codex'} key={`${libraryId}:${current.id}`} libraryId={libraryId} document={current} page={page} selection={selection} annotation={chatAnnotation?{...annotations.find(a=>a.id===chatAnnotation.id),focusRequest:chatAnnotation.focusRequest}:null} target={chatTarget} onSaveAnswer={saveCodexAnswer} readingSnapshotRef={readingSnapshotRef} onStateChange={chatStateChanged}/>}</div>
-          {tab==='annotations'&&<div id="content-annotations" role="tabpanel" aria-labelledby="tab-annotations" className="annotations-body"><div className="section-eyebrow">MARGINALIA</div><h2>与原文的对话</h2><p className="notes-intro">选中文字可高亮；扫描页、公式和图表可用“区域批注”框选。点击批注可回到标记处。</p>{currentDrafts.filter(draft=>!draft.annotationId).map(draft=><div className="draft-hint" key={draft.target}><p>第 {draft.selection.page} 页有未保存的{draft.selection.kind==='region'?'区域':'文字'}批注草稿。</p><button className="text-button" onClick={()=>restoreNewDraft(draft)}>恢复第 {draft.selection.page} 页批注草稿</button><button className="text-button" onClick={()=>drafts.clear(draft)}>放弃草稿</button></div>)}{currentDrafts.filter(draft=>draft.annotationId&&!annotations.some(annotation=>annotation.id===draft.annotationId)).map(draft=><div className="draft-hint" key={draft.target}><p>对应批注已不在文献中，这份评论草稿仍可复制。</p><textarea readOnly aria-label="已删除批注的评论草稿" value={draft.comment}/><button className="text-button" onClick={()=>drafts.clear(draft)}>放弃草稿</button></div>)}{annotations.length?annotations.slice().sort((a,b)=>a.page-b.page||a.createdAt.localeCompare(b.createdAt)).map(a=><AnnotationCard key={a.id} annotation={a} drafts={drafts} onJump={jumpToAnnotation} onUpdate={updateAnnotation} onDelete={deleteAnnotation} onReload={reloadAnnotation} onDiscuss={discussAnnotation} libraryId={libraryId} onOpenCodexSource={openCodexSource}/>):<div className="empty-annotations"><Highlighter size={28} strokeWidth={1.25}/><p>给值得回看的地方，留下想法。</p><span>选中文字或框选区域 → 写下评论</span></div>}<LegacyDiscussionHistory libraryId={libraryId} documentId={current.id} annotationIds={annotations.map(a=>a.id)}/>{historicalDrafts.length>0&&<details className="historical-drafts"><summary>其他窗口与历史批注草稿（{historicalDrafts.length}）</summary><p>请核对文献与页码后复制评论；这些草稿不会自动载入或覆盖当前窗口。</p>{historicalDrafts.map((draft,index)=><label key={draft.storedKey}>{draft.annotationId?'已有批注评论':`第 ${draft.selection.page} 页${draft.selection.kind==='region'?'区域':'文字'}批注`}<textarea readOnly aria-label={`其他窗口或历史批注草稿 ${index+1}`} value={draft.comment}/></label>)}</details>}</div>}
+          <div id="content-codex" role="tabpanel" aria-labelledby="tab-codex" hidden={tab!=='codex'} className={tab==='codex'?'panel-content thread-panel-content':'panel-content invisible'}>{libraryId&&<CodexChat active={tab==='codex'} key={`${libraryId}:${current.id}`} libraryId={libraryId} document={current} page={page} selection={selection} annotation={chatAnnotation?{...annotations.find(a=>a.id===chatAnnotation.id),focusRequest:chatAnnotation.focusRequest}:null} target={chatTarget} onSaveAnswer={saveCodexAnswer} onSendAnswerToKnowledge={sendCodexToKnowledge} vaultMode={vaultMode} readingSnapshotRef={readingSnapshotRef} onStateChange={chatStateChanged}/>}</div>
+          {tab==='annotations'&&(()=>{
+            const filteredAnnotations=annotations.filter(a=>(annFilter==='all'||(annFilter==='page'?a.page===page:a.kind==='region'))&&(annColor==='all'||a.color===annColor)).sort((a,b)=>a.page-b.page||a.createdAt.localeCompare(b.createdAt));
+            return <div id="content-annotations" role="tabpanel" aria-labelledby="tab-annotations" className="annotations-body">
+              <div className="v2-ann-toolbar" aria-label="批注筛选">
+                <div className="v2-ann-filters">
+                  {[['all','全部'],['page','仅本页'],['region','区域图']].map(([key,label])=><button key={key} type="button" className="v2-filter-pill" aria-pressed={annFilter===key} onClick={()=>setAnnFilter(key)}>{label}</button>)}
+                </div>
+                <div className="v2-ann-color-dots" aria-label="按颜色筛选批注">
+                  {[['yellow','黄色'],['green','绿色'],['pink','粉色']].map(([c,label])=><button key={c} type="button" className={`v2-ann-color-dot ${c}`} aria-label={`筛选${label}批注`} aria-pressed={annColor===c} onClick={()=>setAnnColor(value=>value===c?'all':c)}/>)}
+                </div>
+              </div>
+              {currentDrafts.filter(draft=>!draft.annotationId).map(draft=><div className="draft-hint" key={draft.target}><p>第 {draft.selection.page} 页有未保存的{draft.selection.kind==='region'?'区域':'文字'}批注草稿。</p><button className="text-button" onClick={()=>restoreNewDraft(draft)}>恢复第 {draft.selection.page} 页批注草稿</button><button className="text-button" onClick={()=>drafts.clear(draft)}>放弃草稿</button></div>)}
+              {currentDrafts.filter(draft=>draft.annotationId&&!annotations.some(annotation=>annotation.id===draft.annotationId)).map(draft=><div className="draft-hint" key={draft.target}><p>对应批注已不在文献中，这份评论草稿仍可复制。</p><textarea readOnly aria-label="已删除批注的评论草稿" value={draft.comment}/><button className="text-button" onClick={()=>drafts.clear(draft)}>放弃草稿</button></div>)}
+              {filteredAnnotations.length?filteredAnnotations.map(a=><AnnotationCard key={a.id} annotation={a} drafts={drafts} onJump={jumpToAnnotation} onUpdate={updateAnnotation} onDelete={deleteAnnotation} onReload={reloadAnnotation} onDiscuss={discussAnnotation} onCopyCitation={copyCitation} onSendToKnowledge={sendAnnotationToKnowledge} vaultMode={vaultMode} libraryId={libraryId} onOpenCodexSource={openCodexSource}/>):<div className="empty-annotations"><Highlighter size={26} strokeWidth={1.25}/><p>{annotations.length?'当前筛选条件下暂无批注。':'给值得回看的地方，留下想法。'}</p><span>{annotations.length?'点击“全部”查看本篇所有批注':'选中文字或框选区域 → 写下评论'}</span></div>}
+              <LegacyDiscussionHistory libraryId={libraryId} documentId={current.id} annotationIds={annotations.map(a=>a.id)}/>
+              {historicalDrafts.length>0&&<details className="historical-drafts"><summary>其他窗口与历史批注草稿（{historicalDrafts.length}）</summary><p>请核对文献与页码后复制评论；这些草稿不会自动载入或覆盖当前窗口。</p>{historicalDrafts.map((draft,index)=><label key={draft.storedKey}>{draft.annotationId?'已有批注评论':`第 ${draft.selection.page} 页${draft.selection.kind==='region'?'区域':'文字'}批注`}<textarea readOnly aria-label={`其他窗口或历史批注草稿 ${index+1}`} value={draft.comment}/></label>)}</details>}
+            </div>;
+          })()}
           {drafts.storageError&&<p className="inline-error" role="alert">浏览器批注草稿无法写入，请保留当前窗口并确认保存成功后再关闭。</p>}
         </aside>
         {opening&&<div className="opening-mask" role="status"><LoaderCircle className="spin"/> 正在打开文献… <button className="secondary-button" onClick={cancelOpen}>取消跳转</button></div>}
       </div>:<section className="welcome"><div className="welcome-kicker"><span/> A QUIET PLACE FOR BIG IDEAS</div><h2>读过的每一页，<br/>都可以<span>有所留下。</span></h2><p>{vaultMode?<>从侧栏打开仓库中的 PDF，或导入新的文献。<br/>已有 PDF 保留原位置，新导入的 PDF 保存到仓库。</>:<>把文献、原文批注和阅读笔记放在一起。<br/>从一篇论文开始，慢慢建立自己的理解。</>}</p><div className="welcome-actions"><button className="primary-button" disabled={documentBusy} onClick={()=>input.current?.click()}><Upload size={17}/> 导入第一篇 PDF <ArrowRight size={17}/></button>{vaultMode?<button className="text-button" disabled={documentBusy} onClick={openVaultPicker}>选择仓库中的 PDF <ArrowUpRight size={15}/></button>:<button className="text-button" disabled={importing} onClick={demo}>先用示例体验 <ArrowUpRight size={15}/></button>}</div><div className="desk-illustration" aria-hidden="true"><div className="book-back"/><div className="paper-card"><span>PAPER / 001</span><h3>The art of<br/>paying attention.</h3><div className="fake-line long"/><div className="fake-line"/><div className="fake-line highlighted"/><div className="fake-line short"/><div className="paper-stamp">read.<br/>think.<br/>keep.</div></div><div className="margin-note">有些句子，<br/>值得多停留一会儿。<span>↖</span></div></div><div className="welcome-features"><span><Search size={15}/> 全文检索</span><span><Highlighter size={15}/> 原文高亮</span><span><Pencil size={15}/> 笔记</span><span><LockKeyhole size={15}/> 完全本地</span></div></section>}
     </main>
-    {selection&&!selectionActionsHidden&&!translationResultOpen&&!knowledgeDraft&&!modal&&!opening&&<div className="selection-bar" aria-label="选区操作" onPointerDown={e=>e.preventDefault()}>{selection.kind==='region'?<ScanLine size={17}/>:<Highlighter size={17}/>}<div className="selection-summary">{selection.kind==='region'?<><span>区域批注 · 第 {selection.page} 页</span><p>已框选页面区域，添加一条想法。</p></>:<><span>已选中 {selection.quote.length} 个字符 · 核对引文</span><p title={selection.quote}>{selection.quote}</p></>}</div><>{selection.kind==='region'?<span className="translation-region-hint">图片选区需先识别文字</span>:<button className="text-button translation-action" onClick={()=>translationRef.current?.translate(selection)}>翻译</button>}</><button className="text-button" onClick={()=>{setChatAnnotation(null);chooseTab('codex');}}>问 Codex</button><button className="text-button codex-share" onClick={codex.share}>交给 Codex</button><button className="text-button" title={vaultMode?'保存原图、引文、想法及实际页码':'请先连接 Obsidian 知识库'} disabled={!vaultMode} onClick={()=>setKnowledgeDraft({...selection,documentId:current.id})}>发送到知识库</button><button className="mini-primary" onClick={()=>beginAnnotation(selection)}>{selection.kind==='region'?'添加区域批注':'高亮并批注'}</button><button className="icon-button small" aria-label="取消选择" onClick={()=>{translationRef.current?.closeResult();setSelection(null);window.getSelection()?.removeAllRanges();}}><X size={16}/></button></div>}
+    {selection&&!selectionActionsHidden&&!translationResultOpen&&!knowledgeDraft&&!modal&&!opening&&<div className="selection-bar" aria-label="选区操作" onPointerDown={e=>e.preventDefault()}>{selection.kind==='region'?<ScanLine size={16}/>:<Highlighter size={16}/>}<div className="selection-summary">{selection.kind==='region'?<><span>区域 · 第 {selection.page} 页</span><p>已框选页面区域</p></>:<><span>已选 {selection.quote.length} 字 · 第 {selection.page} 页</span><p title={selection.quote}>{selection.quote}</p></>}</div><div className="v2-quick-highlights" aria-label="一键高亮">{[['yellow','快速黄色高亮'],['green','快速绿色高亮'],['pink','快速粉色高亮']].map(([c,label])=><button key={c} type="button" className={`v2-hl-dot ${c}`} aria-label={label} title={label} disabled={annotationBusy} onClick={()=>void quickHighlight(selection,c)}/>)}</div><>{selection.kind==='region'?<span className="translation-region-hint">图片选区需先识别文字</span>:<button className="text-button translation-action" onClick={()=>translationRef.current?.translate(selection)}>翻译</button>}</><button className="text-button" onClick={()=>void copyCitation(selection)}><Copy size={13}/> 复制引文</button><button className="text-button" onClick={()=>{setChatAnnotation(null);chooseTab('codex');}}>问 Codex</button><button className="text-button codex-share" onClick={codex.share}>交给 Codex</button><button className="text-button" title={vaultMode?'保存原图、引文、想法及实际页码':'请先连接 Obsidian 知识库'} disabled={!vaultMode} onClick={()=>setKnowledgeDraft({...selection,documentId:current.id})}>发送到知识库</button><button className="mini-primary" onClick={()=>beginAnnotation(selection)}>{selection.kind==='region'?'添加区域批注':'高亮并批注'}</button><button className="icon-button small" aria-label="取消选择" onClick={()=>{translationRef.current?.closeResult();setSelection(null);window.getSelection()?.removeAllRanges();}}><X size={15}/></button></div>}
     {knowledgeDraft&&<KnowledgeExport draft={knowledgeDraft} onClose={()=>setKnowledgeDraft(null)} notify={notify}/>}
+    <CommandPalette
+      open={commandOpen}
+      onClose={()=>setCommandOpen(false)}
+      documents={documents}
+      unlinkedPdfs={unlinkedVaultPdfs}
+      current={current}
+      annotations={annotations}
+      tocItems={paletteMeta.documentId===current?.id?paletteMeta.toc:[]}
+      bookmarks={paletteMeta.documentId===current?.id?paletteMeta.bookmarks:[]}
+      theme={themeState}
+      readingFocus={readingFocus}
+      vaultMode={vaultMode}
+      hasSelection={Boolean(selection)}
+      onOpenDocument={id=>void openFromLibrary(id)}
+      onOpenVaultPdf={p=>void openVaultPdfFromLibrary(p)}
+      onJumpPage={p=>changePage(p)}
+      onJumpAnnotation={jumpToAnnotation}
+      onToggleTheme={()=>themeToggleRef.current?.()}
+      onToggleFocus={()=>setReadingFocus(v=>!v)}
+      onOpenStorage={openStorage}
+      onOpenTranslation={()=>translationRef.current?.openSettings()}
+      onExportMarkdown={()=>void exportMarkdown()}
+      onSendToKnowledge={()=>selection&&current&&setKnowledgeDraft({...selection,documentId:current.id})}
+      onFocusSearch={focusLibrarySearch}
+    />
     {modal&&selection&&<div className="modal-backdrop" onKeyDown={e=>{if(e.key==='Escape'&&!annotationBusy)setModal(false);if(e.key==='Tab'){const items=[...e.currentTarget.querySelectorAll('button:not(:disabled),textarea')];const first=items[0],last=items.at(-1);if(e.shiftKey&&window.document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&window.document.activeElement===last){e.preventDefault();first?.focus();}}}}><section className="annotation-modal" role="dialog" aria-modal="true" aria-labelledby="annotation-title"><div className="modal-heading"><div><span className="section-eyebrow">LEAVE A THOUGHT</span><h2 id="annotation-title">{selection.kind==='region'?'区域批注':'高亮与批注'} <small>第 {selection.page} 页</small></h2></div><button className="icon-button" disabled={annotationBusy} aria-label="关闭批注窗口" onClick={()=>setModal(false)}><X size={20}/></button></div>{selection.kind==='region'?<figure className="region-preview">{selection.preview&&<img src={selection.preview} alt={`第 ${selection.page} 页框选区域预览`}/>}<figcaption>{selection.restored?'已恢复原页与矩形坐标；浏览器草稿不保存区域图片，请核对页面标记后保存。':'批注绑定这块区域；原始 PDF 保持不变。'}</figcaption></figure>:<blockquote>{selection.quote}</blockquote>}<label className="comment-label" htmlFor="new-comment">你的想法 <span>可选</span></label><textarea autoFocus id="new-comment" aria-label="批注评论" placeholder={selection.kind==='region'?'记录这段内容、公式或图表的疑问与理解。':'为什么这句话值得留下？'} maxLength={20000} disabled={Boolean(newDraftRef.current?.attempt)} value={comment} onChange={e=>changeComment(e.target.value)}/>{newDraftRef.current?.attempt&&<p className="draft-hint">该次保存结果尚未确认，请重试保存或核对文献中的批注后放弃草稿。重试使用同一份内容，避免重复新增。</p>}{drafts.storageError&&<p role="alert" className="inline-error">浏览器草稿无法写入，请保留当前窗口并确认保存成功。</p>}<div className="modal-footer"><button className="text-button" disabled={annotationBusy} onClick={discardNewDraft}>放弃草稿</button><div className="color-picker" aria-label="高亮颜色">{[['yellow','黄色'],['green','绿色'],['pink','粉色']].map(([v,label])=><button key={v} aria-label={label} aria-pressed={color===v} className={`color-choice ${v}`} disabled={annotationBusy||Boolean(newDraftRef.current?.attempt)} onClick={()=>changeColor(v)}>{color===v&&<Check size={15}/>}</button>)}</div><button className="primary-button" disabled={annotationBusy} onClick={createAnnotation}>{annotationBusy?<LoaderCircle className="spin" size={16}/>:selection.kind==='region'?<ScanLine size={16}/>:<Highlighter size={16}/>} 保存批注</button></div></section></div>}
     <VaultPdfPicker open={vaultPickerOpen} onClose={()=>setVaultPickerOpen(false)} onChoose={chooseVaultPdf} busy={vaultOpening||desktopSwitching}/>
     <VaultSettings open={storageOpen} onClose={()=>setStorageOpen(false)} storage={storage} documentTitle={current?.title} onRefresh={refreshVault} onOpenNote={openVaultNote} busy={storageBusy} error={storageError}/>

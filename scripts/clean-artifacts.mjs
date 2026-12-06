@@ -8,6 +8,7 @@ const targets = [
   'test-results',
   'playwright-report',
   path.join('.local', 'verification'),
+  path.join('.local', 'codex-sidebar'),
 ];
 
 let removed = 0;

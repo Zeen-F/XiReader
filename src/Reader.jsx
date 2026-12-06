@@ -370,18 +370,71 @@ export default function Reader({ readingSnapshotRef, document, page, onPage, ann
       else setPageInput(String(page));
     } else setPageInput(String(page));
   };
-  const changeDisplay = patch => {
-    if (selectionLocked) return;
-    if (Object.entries(patch).every(([key, value]) => preferences[key] === value)) return;
-    if (patch.mode || patch.count) clearSelection(); else if (selection?.kind !== 'region') clearSelection();
-    setPreferences(value => ({ ...value, ...patch }));
-    pendingJump.current = { page, documentId: document.id }; jumpInFlight.current = page;
-  };
+  const changeDisplay = useCallback(patch => {
+    if (latest.current.selectionLocked) return;
+    setPreferences(value => {
+      if (Object.entries(patch).every(([key, nextVal]) => value[key] === nextVal)) return value;
+      if (patch.mode || patch.count) clearSelection(); else if (latest.current.selection?.kind !== 'region') clearSelection();
+      pendingJump.current = { page: latest.current.page, documentId: latest.current.documentId };
+      jumpInFlight.current = latest.current.page;
+      return { ...value, ...patch };
+    });
+  }, [clearSelection]);
   const closeToc = () => { if (externalSelectionLocked||bookmarkState.busy) return; onToggleToc(false);(navigationTab==='bookmarks'?bookmarkButtonRef:tocButtonRef).current?.focus(); };
-  const toggleNavigation=tab=>{if(externalSelectionLocked||bookmarkState.busy)return;const alreadyOpen=tocOpen&&navigationTab===tab;setNavigationTab(tab);onToggleToc(!alreadyOpen);};
+  const toggleNavigation = useCallback(tab => {
+    if (externalSelectionLocked || bookmarkState.busy) return;
+    const alreadyOpen = tocOpen && navigationTab === tab;
+    setNavigationTab(tab);
+    onToggleToc(!alreadyOpen);
+  }, [externalSelectionLocked, bookmarkState.busy, tocOpen, navigationTab, onToggleToc]);
   const jumpFromToc = next => { navigate(next); if (readerRef.current.clientWidth <= 700) closeToc(); };
   // Choosing a mode is safe during tile relayout; capture layers still require ready tiles.
-  const toggleRegion = () => { if (pdfLoaded && !selectionLocked) { clearSelection(); setRegionMode(value => !value); } };
+  const toggleRegion = useCallback(() => { if (pdfLoaded && !latest.current.selectionLocked) { clearSelection(); setRegionMode(value => !value); } }, [pdfLoaded, clearSelection]);
+  useEffect(() => {
+    const zoomSteps = ['0.8', '1', '1.25', '1.5', '2'];
+    const handler = event => {
+      const state = latest.current;
+      if (state.selectionLocked || window.document.querySelector('[aria-modal="true"]')) return;
+      const inEditable = Boolean(event.target.closest('input,textarea,select,[contenteditable="true"]'));
+      if ((event.metaKey || event.ctrlKey) && !event.altKey) {
+        if (event.key === '=' || event.key === '+') {
+          event.preventDefault();
+          const curIdx = zoomSteps.indexOf(String(zoom));
+          changeDisplay({ zoom: zoomSteps[curIdx < 0 ? 2 : Math.min(zoomSteps.length - 1, curIdx + 1)] });
+          return;
+        }
+        if (event.key === '-') {
+          event.preventDefault();
+          const curIdx = zoomSteps.indexOf(String(zoom));
+          changeDisplay({ zoom: zoomSteps[curIdx < 0 ? 1 : Math.max(0, curIdx - 1)] });
+          return;
+        }
+        if (event.key === '0' && !inEditable) {
+          event.preventDefault();
+          changeDisplay({ zoom: 'fit' });
+          return;
+        }
+      }
+      if (inEditable || event.target.closest('button') || event.metaKey || event.ctrlKey || event.altKey) return;
+      if ((event.key === 'r' || event.key === 'R') && !event.shiftKey) {
+        event.preventDefault();
+        toggleRegion();
+      } else if ((event.key === 'b' || event.key === 'B') && !event.shiftKey) {
+        event.preventDefault();
+        toggleNavigation('bookmarks');
+      } else if (event.key === '[' && historyState?.back) {
+        event.preventDefault();
+        rememberViewport();
+        onHistory(-1);
+      } else if (event.key === ']' && historyState?.forward) {
+        event.preventDefault();
+        rememberViewport();
+        onHistory(1);
+      }
+    };
+    window.document.addEventListener('keydown', handler);
+    return () => window.document.removeEventListener('keydown', handler);
+  }, [zoom, changeDisplay, toggleRegion, toggleNavigation, historyState, rememberViewport, onHistory]);
   const pinnedIndex = selection?.documentId === document.id ? Math.floor((selection.page - 1) / count) : null;
   const mounted = mode === 'paged' ? [currentIndex] : groups.map((_, index) => index).filter(index => (index >= visibleWindow.first && index <= visibleWindow.last) || index === pinnedIndex || index === currentIndex);
   const mountedSet = new Set(mounted);

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { THEME_IDS } from '../shared/library.mjs';
+import { THEME_IDS, storageTheme } from '../shared/library.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -103,8 +103,9 @@ export function registerLibraryApi({ app, db, documentOr404, serializeDocument, 
   });
   app.patch('/api/library/theme', (req, res) => {
     const { theme } = objectBody(req.body, ['theme']);
-    if (!THEME_IDS.includes(theme)) throw new HttpError(400, '请选择森林、暖砂、雾蓝或夜读皮肤。');
-    transaction(() => db.prepare('UPDATE library_preferences SET theme = ? WHERE id = 1').run(theme));
+    if (!THEME_IDS.includes(theme)) throw new HttpError(400, '请选择素纸（日间）或墨夜（夜间）主题。');
+    const persisted = storageTheme(theme);
+    transaction(() => db.prepare('UPDATE library_preferences SET theme = ? WHERE id = 1').run(persisted));
     res.json({ theme });
   });
 }

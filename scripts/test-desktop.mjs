@@ -319,16 +319,22 @@ try {
   await quit();
   console.log('PASS: native existing-library selection and restart preserve records and original PDF bytes');
 
-  await writeFile(path.join(userData, 'appearance.json'), JSON.stringify({ visual: 'shanlan' }));
   page = await launch();
-  assert.equal(new URL(page.url()).searchParams.get('visual'), 'shanlan');
   const restoredEditor = page.getByRole('textbox', { name: '笔记', exact: true });
   await expect(restoredEditor).toHaveValue(existingNotes);
   await expect(restoredEditor).toBeEditable();
+  await page.getByRole('button', { name: '主题：墨夜', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'ink');
+  await quit();
+  page = await launch();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'ink');
+  await expect(page.getByRole('textbox', { name: '笔记', exact: true })).toHaveValue(existingNotes);
+  await page.getByRole('button', { name: '主题：素纸', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'paper');
   assert.equal(JSON.parse(await readFile(path.join(userData, 'desktop-settings.json'), 'utf8')).dataDir, fixtureLibrary);
   assert.equal((await request(`/documents/${existing.id}`)).document.notesZh, existingNotes);
   await quit();
-  console.log('PASS: normal entry restores Shanlan preference with the same library and notes');
+  console.log('PASS: V2 paper/ink theme preference persists across desktop restart with the same library and notes');
 
   if (appBundle) {
     const resources = packagedAppPath;

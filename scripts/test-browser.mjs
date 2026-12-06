@@ -20,7 +20,7 @@ import { vaultWorkflow } from '../tests/vault.browser.mjs';
 import { bookmarkWorkflow } from '../tests/bookmarks.browser.mjs';
 import { sourceNavigationWorkflow } from '../tests/source-navigation.browser.mjs';
 import { readerUiRefinementWorkflow } from '../tests/reader-ui-refinement.browser.mjs';
-import { shanlanWorkflow } from '../tests/shanlan.browser.mjs';
+import { v2UxWorkflow } from '../tests/v2-ux.browser.mjs';
 import { waitForImportReady } from '../tests/browser-import.mjs';
 import { noteDraftLibraryWorkflow } from '../tests/note-drafts.browser.mjs';
 import { readingWorkspaceWorkflow } from '../tests/reading-workspace.browser.mjs';
@@ -569,7 +569,7 @@ async function scanRegionWorkflow(context) {
   await assertOverlay(first);
   assert.equal((await documentState()).annotations.length, 2);
 
-  await page.keyboard.press('ControlOrMeta+k');
+  await page.keyboard.press('ControlOrMeta+Shift+f');
   const search = page.getByRole('textbox', { name: '全文搜索', exact: true });
   await expect(library).toBeVisible();
   await expect(search).toBeFocused();
@@ -628,7 +628,7 @@ try {
   await tableOfContentsWorkflow(context, sampleDocument);
   await largeUploadWorkflow(context);
   await scanRegionWorkflow(context);
-  await shanlanWorkflow({ browser, base: `http://127.0.0.1:${appServer.address().port}` });
+  await v2UxWorkflow({ browser, base: `http://127.0.0.1:${appServer.address().port}`, documentId: sampleDocument.id });
   const layoutVisualDir = process.env.PAPERDESK_READER_LAYOUT_VISUAL_DIR ? resolve(root, process.env.PAPERDESK_READER_LAYOUT_VISUAL_DIR) : null;
   if (layoutVisualDir && !layoutVisualDir.startsWith(`${join(root, '.local')}${sep}`)) throw new Error('Reader layout proofs must remain under this workspace .local directory');
   if (layoutVisualDir) await mkdir(layoutVisualDir, { recursive: true, mode: 0o700 });

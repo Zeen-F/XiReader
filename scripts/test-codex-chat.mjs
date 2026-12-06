@@ -13,8 +13,8 @@ await mkdir(evidence,{recursive:true});const dataDir=await mkdtemp(path.join(evi
 const mock=mockCodex();let runtime,server,browser;const errors=[];
 try{
  runtime=createApp({dataDir,codexOptions:{runtimeFactory:async()=>mock.rpc}});await runtime.ready;server=runtime.app.listen(0,'127.0.0.1');await once(server,'listening');
- browser=await chromium.launch({headless:true});const context=await browser.newContext({viewport:{width:1400,height:950}}),page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
- await page.goto(`http://127.0.0.1:${server.address().port}/?visual=shanlan`);
+ browser=await chromium.launch({headless:true,...(process.env.PAPERDESK_CHROMIUM_EXECUTABLE?{executablePath:process.env.PAPERDESK_CHROMIUM_EXECUTABLE}:{})});const context=await browser.newContext({viewport:{width:1400,height:950}}),page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
+ await page.goto(`http://127.0.0.1:${server.address().port}/`);
  await page.getByLabel('选择 PDF 文件',{exact:true}).setInputFiles(path.join(root,'public/examples/reading-demo.pdf'));
  await expect(page.locator('.pdf-paper[data-page="1"] .textLayer')).toBeVisible({timeout:30000});
  await page.getByRole('tab',{name:'Codex',exact:true}).click();await page.getByRole('button',{name:'开始 Codex 对话',exact:true}).click();

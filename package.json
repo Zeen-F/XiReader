@@ -45,6 +45,7 @@
     "@playwright/test": "1.63.0",
     "electron": "44.9.3",
     "electron-builder": "26.15.3",
+    "katex": "^0.19.1",
     "lucide-react": "^0.577.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",

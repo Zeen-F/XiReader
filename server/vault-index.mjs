@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { storageTheme } from '../shared/library.mjs';
 
 const DOCUMENT_FIELDS = ['id', 'sha256', 'title', 'filename', 'page_count', 'byte_size', 'created_at', 'updated_at', 'text_available', 'notes_zh', 'notes_en', 'last_page', 'folder_id'];
 
@@ -54,7 +55,7 @@ export function createVaultIndex({ db, store, parsePdf, dataDir, HttpError }) {
     for (const f of state.folders) db.prepare(`INSERT INTO folders(id,name,name_key,created_at,updated_at) VALUES (?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET name=excluded.name,name_key=excluded.name_key,created_at=excluded.created_at,updated_at=excluded.updated_at`)
       .run(f.id, f.name, f.name_key, f.created_at, f.updated_at);
-    db.prepare('UPDATE library_preferences SET theme = ? WHERE id = 1').run(state.theme);
+    db.prepare('UPDATE library_preferences SET theme = ? WHERE id = 1').run(storageTheme(state.theme) || 'forest');
   }
   function validateDocumentFolder(doc) {
     if (doc.folder_id && !db.prepare('SELECT id FROM folders WHERE id = ?').get(doc.folder_id)) throw new HttpError(409, '文献分类与仓库目录记录不一致，请恢复 Library.md 后重试。');

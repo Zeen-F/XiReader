@@ -7,7 +7,22 @@ if (!Number.isInteger(apiPort) || apiPort < 1 || apiPort > 65535 || apiPort === 
 
 const enableSourcemap = process.env.PAPERDESK_SOURCEMAP === '1';
 
+function katexWoff2Only() {
+  return {
+    name: 'katex-woff2-only',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!id.replaceAll('\\', '/').endsWith('/katex/dist/katex.min.css')) return null;
+      return {
+        code: code.replace(/,url\(fonts\/[^)]+\.(?:woff|ttf)\) format\("[^"]+"\)/g, ''),
+        map: null,
+      };
+    },
+  };
+}
+
 export default defineConfig({
+  plugins: [katexWoff2Only()],
   server: {
     host: '127.0.0.1',
     port: 5173,
@@ -22,6 +37,7 @@ export default defineConfig({
         manualChunks(id) {
           if (!id.includes('node_modules')) return;
           if (id.includes('/pdfjs-dist/')) return 'pdfjs';
+          if (id.includes('/katex/')) return 'katex';
           if (id.includes('/lucide-react/')) return 'lucide';
           if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/scheduler/')) return 'react-vendor';
         },

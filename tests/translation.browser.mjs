@@ -240,8 +240,8 @@ export async function translationWorkflow({ context, base, onTranslationPreview 
     await expect(result.getByRole('textbox', { name: '译文', exact: true })).toHaveValue(`测试译文：${shortQuote}`);
     console.log('PASS: late translation cannot land on another page/selection; limit failures retain complete source and explicit retry');
 
-    await page.getByRole('button', { name: '主题：夜读', exact: true }).click();
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'night');
+    await page.getByRole('button', { name: '主题：墨夜', exact: true }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'ink');
     await page.setViewportSize({ width: 688, height: 853 });
     await onTranslationPreview?.(page, 'result-night-narrow');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
