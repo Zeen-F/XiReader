@@ -120,9 +120,11 @@ function CodexChat({libraryId,document,page,selection,annotation,readingSnapshot
  const listedSessions=current&&!sessions.some(item=>item.id===current.id)?[...sessions,current]:sessions;
  const capture=()=>{if(!readingSnapshotRef.current)throw new Error('阅读器尚未准备好，请稍候。');return readingSnapshotRef.current();};
  return <section className="codex-chat" aria-label="Codex 阅读对话">
-  <header className="codex-chat-heading"><div><strong>Codex</strong><small>PDF 第 {page} 页{selection?` · 已选${selection.kind==='region'?'区域':`${selection.quote.length}字`}`:''}{annotation?' · 已关联批注':''}</small></div><button className="text-button" disabled={busy} onClick={create}>新对话</button></header>
+  <header className="codex-chat-heading v2-codex-bar">
+   <select aria-label="选择 Codex 会话" value={current?.id||''} disabled={busy} onChange={e=>e.target.value&&choose(e.target.value)}><option value="">选择历史会话或新建</option>{listedSessions.map(s=><option key={s.id} value={s.id}>{s.title}</option>)}</select>
+   <button className="text-button v2-new-chat-btn" disabled={busy} onClick={create}>新对话</button>
+  </header>
   {!current&&<CodexConnection connection={connection} onConnection={setConnection} selection={modelSelection} onSelection={setModelSelection} busy={busy}/>}
-  <select aria-label="选择 Codex 会话" value={current?.id||''} disabled={busy} onChange={e=>e.target.value&&choose(e.target.value)}><option value="">选择历史会话或新建</option>{listedSessions.map(s=><option key={s.id} value={s.id}>{s.title}</option>)}</select>
   {error&&<p className="inline-error" role="alert">{error}</p>}
   {current?<Composer key={current.id} libraryId={libraryId} document={document} session={current} onSession={setCurrent} capture={capture} annotation={annotation} onStateChange={reportState} onSaveAnswer={onSaveAnswer} onSendAnswerToKnowledge={onSendAnswerToKnowledge} vaultMode={vaultMode} connection={connection} modelSelection={modelSelection} onConnection={setConnection} onModelSelection={setModelSelection} onExplicitTurn={()=>setFocusedMessage(null)} readingPage={page} selection={selection} initialSelectionIncluded={!pendingSelectionHidden}/>:<div className="codex-empty"><CodexContextTray document={document} page={page} included selection={selection} selectionIncluded={!pendingSelectionHidden} onRemoveSelection={()=>setPendingSelectionHidden(true)} onRestoreSelection={()=>setPendingSelectionHidden(false)}/><h3>从正在读的地方问起</h3><p>新建对话后，可核对并附带当前页、选区与批注。旧会话保留各轮冻结的参考，不会随翻页变化。</p><button className="primary-button" disabled={busy} onClick={create}>开始 Codex 对话</button></div>}
  </section>;

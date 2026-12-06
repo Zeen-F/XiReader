@@ -24,71 +24,214 @@ body {
 
 .v2-side-top {
   height: 44px;
-  padding: 0 10px;
+  padding: 0 8px;
   border-bottom: 1px solid var(--line);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 4px;
   flex-shrink: 0;
+  overflow: hidden;
 }
 
 .sidebar .brand {
+  flex: 1;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 5px;
   padding: 0;
   margin: 0;
   min-width: 0;
+  overflow: hidden;
   text-decoration: none;
   color: var(--ink);
+  font-family: inherit;
+  font-size: 12.5px;
+  letter-spacing: 0;
 }
 
 .sidebar .brand-mark {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
   background: var(--accent);
   color: var(--on-accent);
+  box-shadow: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-weight: 700;
-  font-size: 12px;
+  font-size: 11px;
   flex-shrink: 0;
 }
 
 .sidebar .brand-title {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--ink);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .v2-vault-chip {
-  font-size: 10.5px;
+  font-size: 9.5px;
   line-height: 1.3;
-  padding: 1px 6px;
+  padding: 1px 5px;
   border-radius: 99px;
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 500;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .v2-side-actions {
   display: flex;
   align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+/* Layer 2: 3-Way Segmented Switch (文献库 | 目录 | 书签) */
+.v2-side-seg {
+  margin: 7px 10px 0;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--subtle);
+  border: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
   gap: 2px;
   flex-shrink: 0;
+}
+
+.v2-side-seg button {
+  height: 24px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 0 4px;
+}
+
+.v2-side-seg button:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.v2-side-seg button.active {
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.v2-side-library-wrap,
+.v2-side-nav-slot {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.v2-side-library-wrap[hidden],
+.v2-side-nav-slot[hidden] {
+  display: none !important;
+}
+
+.v2-side-nav-slot .v2-embedded-nav {
+  position: static !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  height: 100%;
+  flex: 1;
+  border: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  overflow-y: auto;
+  padding: 6px 8px 12px;
+}
+
+.v2-embedded-nav .reader-nav-eyebrow,
+.v2-embedded-nav .toc-eyebrow,
+.v2-embedded-nav .section-eyebrow {
+  display: none;
+}
+
+.v2-embedded-nav .reader-nav-header,
+.v2-embedded-nav .toc-header {
+  padding: 4px 2px 6px;
+}
+
+.v2-embedded-nav .reader-nav-header h2,
+.v2-embedded-nav .toc-header h2 {
+  font-size: 13px;
+}
+
+.v2-vault-issues {
+  display: block !important;
+  margin: 6px 8px 0 !important;
+  padding: 5px 8px !important;
+  border-radius: 7px;
+  background: var(--warning-bg);
+  border: 1px solid color-mix(in srgb, var(--warning-ink) 26%, transparent);
+  color: var(--warning-ink);
+  font-size: 11.5px;
+  flex-shrink: 0;
+  overflow: hidden !important;
+}
+
+.v2-vault-issues-summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  font-weight: 500;
+  list-style: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.v2-vault-issues-summary::-webkit-details-marker {
+  display: none;
+}
+
+.v2-vault-issues-items {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.v2-vault-issue-btn {
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  box-sizing: border-box;
+  height: 26px;
+  padding: 0 8px !important;
+  font-size: 11.5px !important;
+  text-align: left;
+  justify-content: flex-start !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block !important;
 }
 
 .v2-side-actions .icon-button,
 .v2-side-actions .import-button,
 .v2-side-actions .vault-choose-button {
-  width: 26px !important;
-  height: 26px !important;
-  min-width: 26px;
+  width: 24px !important;
+  height: 24px !important;
+  min-width: 24px !important;
+  min-height: 24px !important;
   padding: 0 !important;
   margin: 0 !important;
   border-radius: 6px;
@@ -553,17 +696,28 @@ body {
   justify-content: flex-start;
 }
 
-/* ==================== UNIFIED 44px WORKSPACE HEADER ==================== */
-.workspace-header {
+/* ==================== UNIFIED 44px SINGLE-ROW TOPBAR ==================== */
+.workspace-header.v2-unified-topbar {
   height: 44px;
   min-height: 44px;
-  padding: 0 10px;
+  padding: 0 8px;
   border-bottom: 1px solid var(--line);
   background: var(--bg);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  overflow: visible;
+  position: relative;
+  z-index: 20;
+}
+
+.v2-topbar-left {
+  flex: 1 1 110px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .workspace-header .header-title {
@@ -571,7 +725,7 @@ body {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .workspace-header .eyebrow {
@@ -579,7 +733,7 @@ body {
 }
 
 .workspace-header .header-title h1 {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   margin: 0;
   color: var(--ink);
@@ -588,69 +742,211 @@ body {
   white-space: nowrap;
 }
 
-.workspace-header .header-actions {
+.v2-topbar-center {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.v2-topbar-center:empty {
+  display: none;
+}
+
+.reader-toolbar.v2-inline-reader-toolbar {
+  height: 42px !important;
+  min-height: 42px !important;
+  padding: 0 !important;
+  border-bottom: none !important;
+  background: var(--bg) !important;
+  display: flex;
+  align-items: center;
+  gap: 5px !important;
+  flex-wrap: nowrap;
+  position: relative;
+}
+
+.reader-toolbar.v2-inline-reader-toolbar .reader-navigation,
+.reader-toolbar.v2-inline-reader-toolbar .reader-tools {
   display: flex;
   align-items: center;
   gap: 4px;
+  flex-wrap: nowrap;
+}
+
+.reader-toolbar.v2-inline-reader-toolbar .reader-display-settings {
+  top: calc(100% + 4px);
+  right: 0;
+  left: auto;
+  z-index: 60;
+}
+
+.workspace-header .header-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
   flex-shrink: 0;
 }
 
-.workspace-header .secondary-button {
-  height: 28px;
-  padding: 0 9px;
+.workspace-header .v2-compact-btn {
+  height: 26px;
+  padding: 0 8px;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
-  gap: 5px;
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--ink-2);
 }
 
-.workspace-header .secondary-button:hover {
+.workspace-header .v2-compact-btn:hover {
   background: var(--hover);
   color: var(--ink);
   border-color: var(--line-strong);
 }
 
 .workspace-header .icon-button {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
   border-radius: 6px;
   color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.workspace-header .icon-button:hover {
+  background: var(--hover);
+  color: var(--ink);
 }
 
 .workspace-header .local-pill {
   display: none;
 }
 
-/* Subtle Codex Shared Context Status Row */
-.workspace-status-row {
-  padding: 2px 10px;
-  min-height: 24px;
-  background: var(--side);
-  border-bottom: 1px solid var(--line);
-  display: flex;
+/* Inline Codex Shared Context Status Pill inside Unified Topbar (zero extra row!) */
+.workspace-status-row.v2-inline-status {
+  padding: 0 !important;
+  min-height: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
+  flex-shrink: 0;
 }
 
-.workspace-status-row .codex-status {
-  padding: 1px 8px;
-  font-size: 11px;
+.workspace-status-row.v2-inline-status .codex-status {
+  height: 22px;
+  padding: 0 5px 0 7px;
+  font-size: 10.5px;
   border-radius: 99px;
-  background: var(--surface);
+  background: var(--subtle);
   border: 1px solid var(--line);
   color: var(--muted);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
+  white-space: nowrap;
 }
 
-.workspace-status-row .codex-status[data-shared="true"] {
+.workspace-status-row.v2-inline-status .codex-status[data-shared="true"] {
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 30%, transparent);
   color: var(--accent);
+}
+
+.v2-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: #2d9d78;
+  flex-shrink: 0;
+}
+
+.workspace-status-row.v2-inline-status .icon-button.small {
+  width: 16px;
+  height: 16px;
+}
+
+/* Compact Codex Session Bar & Connection Card */
+.codex-chat-heading.v2-codex-bar {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.codex-chat-heading.v2-codex-bar select {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.codex-chat-heading.v2-codex-bar .v2-new-chat-btn {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.codex-chat-heading.v2-codex-bar .v2-new-chat-btn:hover {
+  background: var(--hover);
+  border-color: var(--line-strong);
+}
+
+.codex-chat .codex-connection {
+  margin: 8px 10px 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+@media (max-width: 1080px) {
+  .v2-topbar-left .header-title {
+    max-width: 110px;
+  }
+  .v2-inline-status .v2-status-text {
+    display: none;
+  }
+  .reader-toolbar.v2-inline-reader-toolbar .region-toggle span {
+    display: none;
+  }
+}
+
+@media (max-width: 780px) {
+  .workspace-header.v2-unified-topbar {
+    height: auto;
+    min-height: 44px;
+    flex-wrap: wrap;
+    padding: 4px 8px;
+    gap: 4px;
+  }
+  .v2-topbar-center {
+    order: 3;
+    width: 100%;
+    justify-content: space-between;
+  }
+  .reader-toolbar.v2-inline-reader-toolbar {
+    height: 34px !important;
+    min-height: 34px !important;
+    width: 100%;
+    justify-content: space-between;
+  }
 }
 
 /* ==================== SLEEK 36px READER TOOLBAR ==================== */
@@ -793,14 +1089,27 @@ body {
 }
 
 .toast {
-  left: auto;
-  right: 18px;
-  bottom: 18px;
-  transform: none;
-  padding: 9px 14px;
+  top: 54px;
+  bottom: auto;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  padding: 8px 14px;
   border-radius: 8px;
   box-shadow: var(--shadow-float);
   z-index: 80;
+}
+
+[data-theme='ink'] .toast {
+  background: #1e232c;
+  border-color: #364050;
+  color: #f1f4f9;
+}
+
+[data-theme='ink'] .toast.error {
+  background: #2c181a;
+  border-color: #7a2e34;
+  color: #ffd4d6;
 }
 
 .v2-quick-highlights {

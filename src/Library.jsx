@@ -12,6 +12,7 @@ const searchShortcut = /Mac/i.test(globalThis.navigator?.userAgentData?.platform
 export default function Library({
   documents,
   currentId,
+  hasCurrent = false,
   loading,
   importing,
   query,
@@ -25,6 +26,10 @@ export default function Library({
   onOpenCommandPalette,
   onThemeState,
   themeToggleRef,
+  sideNavTab = 'library',
+  sideNavDisabled = false,
+  onSelectSideNav,
+  onSidebarNavSlot,
   searchResults,
   searchCount,
   searchDocumentIds = [],
@@ -39,7 +44,8 @@ export default function Library({
   const [folders, setFolders] = useState([]);
   const [filter, setFilter] = useState('all');
   const [expandedPaths, setExpandedPaths] = useState(() => new Set());
-  const [shelfOpen, setShelfOpen] = useState(true);
+  const [shelfOpen, setShelfOpen] = useState(() => storageMode !== 'vault');
+  const shelfUserToggled = useRef(false);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -56,6 +62,12 @@ export default function Library({
   const themeVersion = useRef(0);
   const confirmedTheme = useRef('paper');
   const mounted = useRef(true);
+
+  useEffect(() => {
+    if (!shelfUserToggled.current && storageMode === 'vault' && folders.length === 0) {
+      setShelfOpen(false);
+    }
+  }, [storageMode, folders.length]);
 
   const load = async () => {
     const version = ++refreshVersion.current;
@@ -192,6 +204,7 @@ export default function Library({
           { method: action.type === 'new' ? 'POST' : 'PATCH', body: JSON.stringify({ name: name.trim() }) },
         );
         setFolders(items => action.type === 'new' ? [...items, result.folder] : items.map(item => item.id === result.folder.id ? result.folder : item));
+        if (action.type === 'new') setShelfOpen(true);
       }
     });
     if (ok) setDialog(null);
@@ -207,6 +220,7 @@ export default function Library({
   const candidates = query.trim() ? unlinked.filter(file => `${file.name}\n${file.path}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) : filter === 'all' || filter === 'unfiled' ? unlinked : [];
   const linkedMatches = query.trim() && vault ? documents.filter(doc => sourceFiles.has(doc.id) && !searchDocumentIds.includes(doc.id) && `${doc.filename}\n${sourceFiles.get(doc.id).name}\n${sourceFiles.get(doc.id).path}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())).map(doc => ({ ...sourceFiles.get(doc.id), title: doc.title, name: doc.filename || sourceFiles.get(doc.id).name })) : [];
   const grouped = vault && filter === 'all' && !query.trim();
+  const showingNav = hasCurrent && sideNavTab !== 'library';
 
   const renderCandidate = file => (
     <div className="document-row vault-document-row" key={file.path} data-vault-pdf={file.documentId ? undefined : file.path}>
@@ -218,7 +232,7 @@ export default function Library({
       >
         <FileText size={14} className="vault-document-icon" />
         <span className="document-details">
-          <b>{file.title || file.name}</b>
+          <b title={file.title || file.name}>{file.title || file.name}</b>
           {file.title && file.title !== file.name && <small className="vault-document-path">{file.name}</small>}
           {!grouped && <small className="vault-document-path">{directory(file)}</small>}
           <small>{fmtSize(file.byteSize)} · {query.trim() ? '文件名 / 路径匹配' : '尚未打开'}</small>
@@ -251,25 +265,27 @@ export default function Library({
             </small>
           </span>
         </button>
-        <label className="document-move" id={`move-${doc.id}`}>
-          <span>分类</span>
-          <select aria-label={`移动文献：${doc.title}`} value={doc.folderId || ''} disabled={!ready || busy} onChange={event => void move(doc.id, event.target.value || null)}>
-            <option value="">未分类</option>
-            {folders.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
-          </select>
-        </label>
+        {folders.length > 0 && (
+          <label className="document-move" id={`move-${doc.id}`}>
+            <span>分类</span>
+            <select aria-label={`移动文献：${doc.title}`} value={doc.folderId || ''} disabled={!ready || busy} onChange={event => void move(doc.id, event.target.value || null)}>
+              <option value="">未分类</option>
+              {folders.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+            </select>
+          </label>
+        )}
       </div>
     );
   };
 
   return (
     <>
-      {/* Layer 1: 44px Compact Top Brand & Actions */}
+      {/* Layer 1: 44px Compact Top Brand & Actions (Zero overlap) */}
       <div className="v2-side-top">
-        <a href="#" className="brand" onClick={event => { event.preventDefault(); onQuery(''); setFilter('all'); }}>
+        <a href="#" className="brand" onClick={event => { event.preventDefault(); onQuery(''); setFilter('all'); onSelectSideNav?.('library'); }}>
           <span className="brand-mark" aria-hidden="true">X</span>
           <span className="brand-title">XiReader</span>
-          {vault && <span className="v2-vault-chip">Obsidian</span>}
+          {vault && <span className="v2-vault-chip" title="已连接 Obsidian 知识库">Obsidian</span>}
         </a>
         <div className="v2-side-actions">
           <button
@@ -281,18 +297,6 @@ export default function Library({
           >
             <Command size={14} />
           </button>
-          {vault && (
-            <button
-              type="button"
-              className="vault-choose-button"
-              aria-label="选择 Obsidian PDF"
-              title="选择 Obsidian PDF"
-              disabled={vaultBusy}
-              onClick={onChooseVaultPdf}
-            >
-              <FolderOpen size={14} />
-            </button>
-          )}
           <button
             type="button"
             className="import-button"
@@ -306,117 +310,166 @@ export default function Library({
         </div>
       </div>
 
-      {/* Layer 2 + 3: Compact Search & Collapsible Shelf Bar */}
-      <div className="v2-side-controls">
-        <div className="search-field">
-          <Search size={14} />
-          <input
-            id="library-search"
-            aria-label="全文搜索"
-            value={query}
-            maxLength={200}
-            onChange={event => onQuery(event.target.value)}
-            placeholder="搜索全文、笔记、批注"
-          />
-          {query ? (
-            <button type="button" className="clear-search" aria-label="清空搜索" onClick={onClearSearch}><X size={13} /></button>
-          ) : (
-            <kbd onClick={() => onOpenCommandPalette?.()} title="打开快速定位与命令面板">{searchShortcut}</kbd>
-          )}
-        </div>
-        <div className="folder-heading">
-          <button
-            type="button"
-            className="v2-shelf-toggle"
-            aria-label={shelfOpen ? '收起书架' : '展开书架'}
-            aria-expanded={shelfOpen}
-            aria-controls="shelf-folders"
-            onClick={() => setShelfOpen(value => !value)}
-          >
-            <ChevronDown size={13} style={{ transform: shelfOpen ? 'none' : 'rotate(-90deg)' }} />
-            <span>书架 · {activeFolder?.name || (filter === 'unfiled' ? '未分类' : '全部')}</span>
-          </button>
-          <div>
-            <button type="button" aria-label="刷新文献库" title="刷新文献库与主题" disabled={busy || !!pendingTheme} onClick={refresh}><RefreshCw size={12} /></button>
-            <button type="button" aria-label="新建文件夹" title="新建文件夹" disabled={!ready || busy} onClick={() => { setName(''); setDialog({ type: 'new' }); }}><Plus size={14} /></button>
-          </div>
-        </div>
+      {/* Layer 2: 3-Way Segmented Switch (文献库 | 目录 | 书签) */}
+      <div className="v2-side-seg" role="group" aria-label="左侧栏视图">
+        <button
+          type="button"
+          className={sideNavTab === 'library' ? 'active' : ''}
+          aria-pressed={sideNavTab === 'library'}
+          disabled={sideNavDisabled}
+          onClick={() => onSelectSideNav?.('library')}
+        >
+          文献库
+        </button>
+        <button
+          type="button"
+          className={sideNavTab === 'contents' ? 'active' : ''}
+          aria-label={sideNavTab === 'contents' ? '收起目录' : '展开目录'}
+          aria-expanded={sideNavTab === 'contents'}
+          aria-controls="reader-navigation-panel"
+          disabled={!hasCurrent || sideNavDisabled}
+          onClick={() => onSelectSideNav?.('contents')}
+        >
+          目录
+        </button>
+        <button
+          type="button"
+          className={sideNavTab === 'bookmarks' ? 'active' : ''}
+          aria-label={sideNavTab === 'bookmarks' ? '收起书签' : '展开书签'}
+          aria-expanded={sideNavTab === 'bookmarks'}
+          aria-controls="reader-navigation-panel"
+          disabled={!hasCurrent || sideNavDisabled}
+          onClick={() => onSelectSideNav?.('bookmarks')}
+        >
+          书签
+        </button>
       </div>
 
-      <nav id="shelf-folders" hidden={!shelfOpen} className="folder-list" aria-label="文献文件夹">
-        <button type="button" className="folder-target" aria-label="全部文献" aria-pressed={filter === 'all'} onClick={() => { setFilter('all'); onQuery(''); }}>
-          <BookOpen size={13} /><span>全部文献</span><small>{documents.length + unlinked.length}</small>
-        </button>
-        <button type="button" className={`folder-target ${dropTarget === 'unfiled' ? 'drop-target' : ''}`} aria-label="未分类" aria-pressed={filter === 'unfiled'} onClick={() => { setFilter('unfiled'); onQuery(''); }} {...targetEvents(null)}>
-          <FileText size={13} /><span>未分类</span><small>{count(null) + unlinked.length}</small>
-        </button>
-        {folders.map(folder => (
-          <div className="folder-row" key={folder.id}>
-            <button type="button" className={`folder-target ${dropTarget === folder.id ? 'drop-target' : ''}`} aria-label={`文件夹：${folder.name}`} aria-pressed={filter === folder.id} onClick={() => { setFilter(folder.id); onQuery(''); }} {...targetEvents(folder.id)}>
-              {filter === folder.id ? <FolderOpen size={13} /> : <Folder size={13} />}
-              <span>{folder.name}</span>
-              <small>{count(folder.id)}</small>
+      {/* Portal slot for embedded TOC / Bookmarks when switched */}
+      <div
+        ref={onSidebarNavSlot}
+        className="v2-side-nav-slot"
+        hidden={!showingNav}
+      />
+
+      {/* Library View (hidden when TOC/Bookmarks tab is active) */}
+      <div className="v2-side-library-wrap" hidden={showingNav}>
+        <div className="v2-side-controls">
+          <div className="search-field">
+            <Search size={14} />
+            <input
+              id="library-search"
+              aria-label="全文搜索"
+              value={query}
+              maxLength={200}
+              onChange={event => onQuery(event.target.value)}
+              placeholder="搜索全文、笔记、批注"
+            />
+            {query ? (
+              <button type="button" className="clear-search" aria-label="清空搜索" onClick={onClearSearch}><X size={13} /></button>
+            ) : (
+              <kbd onClick={() => onOpenCommandPalette?.()} title="打开快速定位与命令面板">{searchShortcut}</kbd>
+            )}
+          </div>
+          <div className="folder-heading">
+            <button
+              type="button"
+              className="v2-shelf-toggle"
+              aria-label={shelfOpen ? '收起书架' : '展开书架'}
+              aria-expanded={shelfOpen}
+              aria-controls="shelf-folders"
+              onClick={() => { shelfUserToggled.current = true; setShelfOpen(value => !value); }}
+            >
+              <ChevronDown size={13} style={{ transform: shelfOpen ? 'none' : 'rotate(-90deg)' }} />
+              <span>书架 · {activeFolder?.name || (filter === 'unfiled' ? '未分类' : '全部')}</span>
             </button>
-            <div className="folder-actions">
-              <button type="button" aria-label={`重命名文件夹：${folder.name}`} disabled={busy} onClick={() => { setName(folder.name); setDialog({ type: 'rename', folder }); }}><Pencil size={11} /></button>
-              <button type="button" aria-label={`删除文件夹：${folder.name}`} disabled={busy} onClick={() => setDialog({ type: 'delete', folder })}><Trash2 size={11} /></button>
+            <div>
+              {vault && (
+                <button type="button" className="vault-choose-button" aria-label="选择 Obsidian PDF" title="选择 Obsidian PDF" disabled={vaultBusy} onClick={onChooseVaultPdf}>
+                  <FolderOpen size={12} />
+                </button>
+              )}
+              <button type="button" aria-label="刷新文献库" title="刷新文献库与主题" disabled={busy || !!pendingTheme} onClick={refresh}><RefreshCw size={12} /></button>
+              <button type="button" aria-label="新建文件夹" title="新建文件夹" disabled={!ready || busy} onClick={() => { setName(''); setDialog({ type: 'new' }); }}><Plus size={14} /></button>
             </div>
           </div>
-        ))}
-      </nav>
-
-      {error && <p className="library-error" role="alert">{error}</p>}
-      {vault && vaultInventory?.error && (
-        <div className="library-error vault-inventory-error" role="alert">
-          <span>Obsidian PDF 列表未更新：{vaultInventory.error}{vaultInventory.loaded ? '。当前保留上次列表。' : '。请重试读取。'}</span>
-          <button type="button" disabled={vaultInventory.loading || vaultBusy} onClick={onVaultRetry}>重试 PDF 列表</button>
         </div>
-      )}
-      {vault && <VaultPdfIssues issues={vaultInventory?.issues} onAccept={onAcceptReplacement} busy={vaultBusy} />}
-      {vault && vaultInventory?.truncated && <p className="vault-inventory-notice">仓库文件较多，当前仅列出部分 PDF。</p>}
 
-      <div className="library-heading">
-        <span>{query.trim() ? '搜索结果 · 全部文献' : grouped ? 'Obsidian 文件夹' : activeFolder?.name || (filter === 'unfiled' ? '未分类' : '我的文献')}</span>
-        <span>{query.trim() ? searchCount : visible.length + candidates.length}</span>
-      </div>
+        <nav id="shelf-folders" hidden={!shelfOpen} className="folder-list" aria-label="文献文件夹">
+          <button type="button" className="folder-target" aria-label="全部文献" aria-pressed={filter === 'all'} onClick={() => { setFilter('all'); onQuery(''); }}>
+            <BookOpen size={13} /><span>全部文献</span><small>{documents.length + unlinked.length}</small>
+          </button>
+          <button type="button" className={`folder-target ${dropTarget === 'unfiled' ? 'drop-target' : ''}`} aria-label="未分类" aria-pressed={filter === 'unfiled'} onClick={() => { setFilter('unfiled'); onQuery(''); }} {...targetEvents(null)}>
+            <FileText size={13} /><span>未分类</span><small>{count(null) + unlinked.length}</small>
+          </button>
+          {folders.map(folder => (
+            <div className="folder-row" key={folder.id}>
+              <button type="button" className={`folder-target ${dropTarget === folder.id ? 'drop-target' : ''}`} aria-label={`文件夹：${folder.name}`} aria-pressed={filter === folder.id} onClick={() => { setFilter(folder.id); onQuery(''); }} {...targetEvents(folder.id)}>
+                {filter === folder.id ? <FolderOpen size={13} /> : <Folder size={13} />}
+                <span>{folder.name}</span>
+                <small>{count(folder.id)}</small>
+              </button>
+              <div className="folder-actions">
+                <button type="button" aria-label={`重命名文件夹：${folder.name}`} disabled={busy} onClick={() => { setName(folder.name); setDialog({ type: 'rename', folder }); }}><Pencil size={11} /></button>
+                <button type="button" aria-label={`删除文件夹：${folder.name}`} disabled={busy} onClick={() => setDialog({ type: 'delete', folder })}><Trash2 size={11} /></button>
+              </div>
+            </div>
+          ))}
+        </nav>
 
-      <nav className="document-list" aria-label="文献库">
-        {loading ? (
-          <p className="library-empty">正在打开书桌…</p>
-        ) : query.trim() ? (
-          <>
-            {searchResults}
-            {candidates.length > 0 && <p className="vault-search-caption">文件名与路径匹配 · 打开后可全文搜索</p>}
-            {[...candidates, ...linkedMatches].map(renderCandidate)}
-          </>
-        ) : (
-          <>
-            {grouped ? (
-              <VaultFolderTree
-                documents={documents}
-                sourceFiles={sourceFiles}
-                candidates={unlinked}
-                expandedPaths={expandedPaths}
-                setExpandedPaths={setExpandedPaths}
-                renderDocument={renderDocument}
-                renderCandidate={renderCandidate}
-              />
-            ) : (
-              <>
-                {visible.map(renderDocument)}
-                {candidates.map(renderCandidate)}
-              </>
-            )}
-            {vault && vaultInventory?.loading && <p className="vault-inventory-notice" role="status">正在读取 Obsidian PDF 列表…</p>}
-            {!visible.length && !candidates.length && !vaultInventory?.loading && !(vault && vaultInventory?.error) && (
-              <p className="library-empty">
-                {documents.length ? '这里还没有文献。' : '书架还是空的。'}
-                <small>{documents.length ? '将文献拖到上方文件夹，或用“分类”整理。' : vault ? '导入新的 PDF，或将 PDF 放进 Obsidian 后刷新列表。' : '导入第一篇论文，或打开示例开始体验。'}</small>
-              </p>
-            )}
-          </>
+        {error && <p className="library-error" role="alert">{error}</p>}
+        {vault && vaultInventory?.error && (
+          <div className="library-error vault-inventory-error" role="alert">
+            <span>Obsidian PDF 列表未更新：{vaultInventory.error}{vaultInventory.loaded ? '。当前保留上次列表。' : '。请重试读取。'}</span>
+            <button type="button" disabled={vaultInventory.loading || vaultBusy} onClick={onVaultRetry}>重试 PDF 列表</button>
+          </div>
         )}
-      </nav>
+        {vault && <VaultPdfIssues issues={vaultInventory?.issues} onAccept={onAcceptReplacement} busy={vaultBusy} />}
+        {vault && vaultInventory?.truncated && <p className="vault-inventory-notice">仓库文件较多，当前仅列出部分 PDF。</p>}
+
+        <div className="library-heading">
+          <span>{query.trim() ? '搜索结果 · 全部文献' : grouped ? 'Obsidian 文件夹' : activeFolder?.name || (filter === 'unfiled' ? '未分类' : '我的文献')}</span>
+          <span>{query.trim() ? searchCount : visible.length + candidates.length}</span>
+        </div>
+
+        <nav className="document-list" aria-label="文献库">
+          {loading ? (
+            <p className="library-empty">正在打开书桌…</p>
+          ) : query.trim() ? (
+            <>
+              {searchResults}
+              {candidates.length > 0 && <p className="vault-search-caption">文件名与路径匹配 · 打开后可全文搜索</p>}
+              {[...candidates, ...linkedMatches].map(renderCandidate)}
+            </>
+          ) : (
+            <>
+              {grouped ? (
+                <VaultFolderTree
+                  documents={documents}
+                  sourceFiles={sourceFiles}
+                  candidates={unlinked}
+                  expandedPaths={expandedPaths}
+                  setExpandedPaths={setExpandedPaths}
+                  renderDocument={renderDocument}
+                  renderCandidate={renderCandidate}
+                />
+              ) : (
+                <>
+                  {visible.map(renderDocument)}
+                  {candidates.map(renderCandidate)}
+                </>
+              )}
+              {vault && vaultInventory?.loading && <p className="vault-inventory-notice" role="status">正在读取 Obsidian PDF 列表…</p>}
+              {!visible.length && !candidates.length && !vaultInventory?.loading && !(vault && vaultInventory?.error) && (
+                <p className="library-empty">
+                  {documents.length ? '这里还没有文献。' : '书架还是空的。'}
+                  <small>{documents.length ? '将文献拖到上方文件夹，或用“分类”整理。' : vault ? '导入新的 PDF，或将 PDF 放进 Obsidian 后刷新列表。' : '导入第一篇论文，或打开示例开始体验。'}</small>
+                </p>
+              )}
+            </>
+          )}
+        </nav>
+      </div>
 
       {/* Compact Footer: Paper / Ink Dual Theme + LOCAL */}
       <div className="sidebar-bottom">

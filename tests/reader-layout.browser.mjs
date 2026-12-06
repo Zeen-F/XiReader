@@ -235,7 +235,7 @@ export async function readerLayoutWorkflow({ context, base, onLayoutPreview }) {
     // expose a capture layer. Observe the rerender, not a fixed sleep.
     await page.evaluate(() => {
       const reader = document.querySelector('.reader');
-      const toggle = reader.querySelector('[aria-label="区域批注"]');
+      const toggle = document.querySelector('[aria-label="区域批注"]');
       window.__regionRelayout = { disabled: false, unsafeOverlay: false, loading: false };
       window.__regionObserver = new MutationObserver(records => {
         const state = window.__regionRelayout;
@@ -244,6 +244,7 @@ export async function readerLayoutWorkflow({ context, base, onLayoutPreview }) {
         state.unsafeOverlay ||= Boolean(reader.querySelector('.pdf-paper.is-loading [data-region-selection]'));
       });
       window.__regionObserver.observe(reader, { subtree: true, childList: true, attributes: true, attributeOldValue: true });
+      if (toggle) window.__regionObserver.observe(toggle, { attributes: true, attributeOldValue: true });
     });
     await zoom.selectOption('1.25'); // Explicit scale change rerenders fixed-zoom tiles.
     await regionToggle.focus(); await regionToggle.press('Space');

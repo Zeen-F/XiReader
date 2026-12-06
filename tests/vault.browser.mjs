@@ -49,7 +49,12 @@ export async function vaultWorkflow({context,root,onPreview}) {
     await folderButton('另一目录').click();
     await expect(sidebarOther).toBeVisible();
     assert.equal(associations.length, 0);
+    const ensureShelfOpen = async () => {
+      const expandShelf = page.getByRole('button', { name: '展开书架', exact: true });
+      if (await expandShelf.isVisible()) await expandShelf.click();
+    };
     await expect(page.getByRole('button',{name:'导入 PDF',exact:true})).toBeEnabled();
+    await ensureShelfOpen();
     await expect(page.getByRole('button',{name:'全部文献',exact:true}).locator('small')).toHaveText('2');
     await expect(page.getByRole('button',{name:'未分类',exact:true}).locator('small')).toHaveText('2');
     assert.equal(await sidebarSource.getAttribute('draggable'),null);
