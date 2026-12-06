@@ -88,9 +88,9 @@ export class CodexReadingSession extends EventEmitter {
     if(!turn.turnId){if(!['sending','stopping'].includes(turn.status))return;turn.turnId=id;}
     try{
       if(method==='turn/started'){
-        turn.started=true;if(this.cancelRequested)void this.interrupt(turn).catch(()=>{});
+        turn.started=true;delete turn.retrying;if(this.cancelRequested)void this.interrupt(turn).catch(()=>{});
       }else if(method==='item/agentMessage/delta'){
-        turn.started=true;
+        turn.started=true;delete turn.retrying;
         if(typeof p.delta!=='string'||typeof p.itemId!=='string')return;
         let item=turn.items.find(i=>i.id===p.itemId);
         if(!item){if(turn.items.length>=100)throw new Error('回答条目过多。');item={id:p.itemId,text:''};turn.items.push(item);}
@@ -98,16 +98,29 @@ export class CodexReadingSession extends EventEmitter {
         item.text+=p.delta.slice(0,Math.max(0,MAX_ANSWER-total));
         if(total+p.delta.length>MAX_ANSWER){turn.error='回答达到本机容量上限，已请求停止。';void this.stop().catch(()=>{});}
       }else if(method==='item/completed'&&p.item?.type==='agentMessage'){
+        delete turn.retrying;
         const text=typeof p.item.text==='string'?p.item.text:'';
         let item=turn.items.find(i=>i.id===p.item.id);
         if(!item){if(turn.items.length>=100)throw new Error('回答条目过多。');item={id:p.item.id,text:''};turn.items.push(item);}
         const other=turn.items.filter(i=>i!==item).reduce((n,i)=>n+i.text.length,0);item.text=text.slice(0,Math.max(0,MAX_ANSWER-other));
       }else if(method==='turn/completed'){
         clearTimeout(this.stopTimers.get(turn.requestId));this.stopTimers.delete(turn.requestId);
-        turn.status=['completed','interrupted','failed'].includes(p.turn.status)?p.turn.status:'uncertain';turn.approvals=[];
-        if(p.turn.error)turn.error='Codex 未完成这一轮；输入和已收到内容保留。';
+        turn.status=['completed','interrupted','failed'].includes(p.turn.status)?p.turn.status:'uncertain';turn.approvals=[];delete turn.retrying;
+        if(p.turn.error){
+          const detail=typeof p.turn.error?.message==='string'&&p.turn.error.message.trim()?p.turn.error.message.trim().slice(0,300):'';
+          turn.error=detail?`Codex 未完成这一轮：${detail}`:'Codex 未完成这一轮；输入和已收到内容保留。';
+        }else if(turn.status==='completed'){
+          delete turn.error;
+        }
       }else if(method==='error'){
-        turn.error='Codex 报告错误；请核对连接或本轮状态。';if(!p.willRetry)turn.status='failed';
+        if(p.willRetry){
+          turn.retrying=true;
+        }else{
+          delete turn.retrying;
+          const detail=typeof p.error?.message==='string'&&p.error.message.trim()?p.error.message.trim().slice(0,300):'';
+          turn.error=detail?`Codex 报告错误：${detail}`:'Codex 报告错误；请核对连接或本轮状态。';
+          turn.status='failed';
+        }
       }else return;
       this.persist();
     }catch{this.disposed=true;void this.rpc.request('turn/interrupt',{threadId:this.state.threadId,turnId:turn.turnId}).catch(()=>{});}

@@ -916,6 +916,410 @@ body {
   background: var(--surface);
 }
 
+/* ==================== CLAUDIAN-STYLE COMPACT CODEX COMPOSER ==================== */
+.codex-chat {
+  padding: 0 !important;
+  gap: 0 !important;
+}
+
+.codex-chat .codex-chat-history {
+  padding: 10px 10px 14px;
+  gap: 14px;
+}
+
+.codex-chat > p.codex-empty,
+.codex-chat > div.codex-empty {
+  padding: 14px 12px;
+}
+
+.v2-claudian-composer {
+  padding: 8px 10px 10px !important;
+  gap: 6px !important;
+  border-top: 1px solid var(--line) !important;
+  background: var(--side);
+  max-height: 58% !important;
+}
+
+.v2-claudian-composer .codex-live-context {
+  padding: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+  background: transparent !important;
+}
+
+.v2-claudian-composer .codex-document-context {
+  min-height: 22px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--ink-2);
+  gap: 5px;
+}
+
+.v2-claudian-composer .codex-document-context > button {
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+  color: var(--muted);
+}
+
+.v2-claudian-composer .codex-document-context > button:hover {
+  color: var(--ink);
+}
+
+.v2-claudian-composer .codex-context-chip {
+  margin-top: 4px;
+  border-radius: 7px;
+  border-color: var(--line-strong);
+  background: var(--surface);
+}
+
+.v2-ctx-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px !important;
+  margin: 0;
+}
+
+.v2-ctx-pill {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 11px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.v2-ctx-pill.active {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.v2-ctx-pill input[type="checkbox"] {
+  width: 11px;
+  height: 11px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.v2-ctx-pills select {
+  width: auto !important;
+  flex: 0 1 auto !important;
+  min-width: 74px !important;
+  height: 22px !important;
+  min-height: 22px !important;
+  padding: 0 6px !important;
+  border-radius: 99px !important;
+  border: 1px solid var(--line) !important;
+  background: var(--surface) !important;
+  color: var(--ink-2) !important;
+  font-size: 11px !important;
+}
+
+.v2-codex-preview {
+  margin: 0 !important;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 5px 8px;
+}
+
+.v2-codex-preview > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-2);
+  list-style: none;
+}
+
+.v2-codex-preview > summary::-webkit-details-marker {
+  display: none;
+}
+
+.v2-preview-close {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.v2-preview-close:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.v2-codex-preview .codex-snapshot-body {
+  max-height: 120px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 11.5px;
+}
+
+.codex-connection.v2-conn-banner {
+  margin: 0 !important;
+  padding: 7px 9px !important;
+  border-radius: 8px !important;
+  border: 1px solid var(--line-strong) !important;
+  background: var(--surface) !important;
+}
+
+.v2-conn-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.v2-conn-header strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.v2-conn-header button {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 11px;
+}
+
+.v2-conn-header button:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.v2-conn-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+  background: #2f9e66;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.v2-conn-dot.state-disconnected,
+.v2-conn-dot.state-connecting {
+  background: var(--muted);
+}
+
+.v2-conn-dot.state-auth-required,
+.v2-conn-dot.state-cli-missing,
+.v2-conn-dot.state-error {
+  background: #d1534a;
+}
+
+.v2-composer-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  overflow: hidden;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.v2-composer-card:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.v2-composer-card textarea {
+  width: 100%;
+  min-height: 52px !important;
+  height: 58px !important;
+  max-height: 150px;
+  padding: 9px 10px 6px !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.v2-composer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 4px 6px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--side) 65%, var(--surface));
+  min-height: 32px;
+}
+
+.v2-composer-toolbar-left {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1;
+}
+
+.codex-connection.v2-conn-inline {
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.v2-conn-dot-btn {
+  width: 18px;
+  height: 22px;
+  padding: 0 !important;
+  border: none !important;
+  border-radius: 5px;
+  background: transparent !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.v2-conn-dot-btn:hover:not(:disabled) {
+  background: var(--hover) !important;
+}
+
+.v2-inline-models {
+  display: flex !important;
+  align-items: center;
+  gap: 3px !important;
+  margin: 0 !important;
+  min-width: 0;
+  flex: 1;
+}
+
+.v2-inline-models select {
+  height: 23px !important;
+  min-height: 23px !important;
+  padding: 0 4px !important;
+  border: 1px solid transparent !important;
+  border-radius: 5px !important;
+  background: transparent !important;
+  color: var(--ink-2) !important;
+  font-size: 11px !important;
+  min-width: 0;
+  width: auto !important;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+
+.v2-inline-models select:first-child {
+  flex: 1 1 82px;
+}
+
+.v2-inline-models select:last-child {
+  flex: 0 0 auto;
+  max-width: 72px;
+}
+
+.v2-inline-models select:hover:not(:disabled) {
+  background: var(--hover) !important;
+  border-color: var(--line) !important;
+  color: var(--ink) !important;
+}
+
+.v2-composer-toolbar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  flex-wrap: nowrap !important;
+}
+
+.v2-composer-icon-btn {
+  height: 24px !important;
+  min-height: 24px !important;
+  padding: 0 6px !important;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 11px !important;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.v2-composer-icon-btn:hover:not(:disabled),
+.v2-composer-icon-btn.active {
+  background: var(--hover);
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.v2-composer-stop-btn {
+  height: 24px !important;
+  min-height: 24px !important;
+  padding: 0 7px !important;
+  border-radius: 6px;
+  font-size: 11px !important;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.v2-composer-send-btn {
+  height: 25px !important;
+  min-height: 25px !important;
+  padding: 0 9px !important;
+  border-radius: 6px !important;
+  font-size: 11.5px !important;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 @media (max-width: 1080px) {
   .v2-topbar-left .header-title {
     max-width: 110px;
