@@ -66,10 +66,10 @@ async function selectionRegression(context) {
   await page.getByRole('button', { name: 'Run selection tests' }).click();
   await page.waitForFunction(() => window.selectionTestResults !== undefined, undefined, { timeout: 30000 });
   const result = await page.evaluate(() => window.selectionTestResults);
-  assert.equal(result.total, 17, 'The browser runner must execute all 17 selection regressions');
+  assert.equal(result.total, 18, 'The browser runner must execute all 18 selection regressions');
   assert.equal(result.failed, 0, JSON.stringify(result.tests.filter(test => test.status !== 'PASS'), null, 2));
-  assert.equal(result.passed, 17);
-  console.log('PASS: all 17 real-DOM selection regressions');
+  assert.equal(result.passed, 18);
+  console.log('PASS: all 18 real-DOM selection regressions');
   await page.close();
 }
 
@@ -586,6 +586,7 @@ async function scanRegionWorkflow(context) {
 
   // Returning to an annotation on a narrow window must expose the original page.
   await page.setViewportSize({ width: 760, height: 900 });
+  await expect(library).not.toBeVisible();
   const tocToggle = page.getByRole('button', { name: /^(展开|收起)目录$/ });
   if (await tocToggle.getAttribute('aria-expanded') === 'false') await tocToggle.click();
   await page.getByRole('button', { name: '展开文献栏', exact: true }).click();

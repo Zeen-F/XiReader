@@ -253,7 +253,7 @@ export default function App() {
     const handler=e=>{
       if(window.document.querySelector('[aria-modal="true"]'))return;
       if((e.metaKey||e.ctrlKey)&&!e.shiftKey&&e.key.toLowerCase()==='k'){e.preventDefault();setCommandOpen(true);}
-      else if((e.metaKey||e.ctrlKey)&&e.shiftKey&&e.key.toLowerCase()==='f'){e.preventDefault();setReadingFocus(false);setActiveAuxiliary('library');if(window.document.getElementById('library-panel')?.classList.contains('collapsed')){librarySearchPending.current=true;setShowLibrary(true);}else window.document.getElementById('library-search')?.focus();}
+      else if((e.metaKey||e.ctrlKey)&&e.shiftKey&&e.key.toLowerCase()==='f'){e.preventDefault();setReadingFocus(false);setTocOpen(false);setActiveAuxiliary('library');if(window.document.getElementById('library-panel')?.classList.contains('collapsed')){librarySearchPending.current=true;setShowLibrary(true);}else window.document.getElementById('library-search')?.focus();}
     };
     window.addEventListener('keydown',handler);return()=>window.removeEventListener('keydown',handler);
   },[]);
@@ -266,10 +266,10 @@ export default function App() {
     ]).then(([toc,bookmarks])=>{if(alive)setPaletteMeta({documentId:current.id,toc,bookmarks});});
     return()=>{alive=false;};
   },[commandOpen,current?.id,paletteMeta.documentId]);
-  const focusLibrarySearch=()=>{setReadingFocus(false);setActiveAuxiliary('library');if(window.document.getElementById('library-panel')?.classList.contains('collapsed')){librarySearchPending.current=true;setShowLibrary(true);}else window.document.getElementById('library-search')?.focus();};
+  const focusLibrarySearch=()=>{setReadingFocus(false);setTocOpen(false);setActiveAuxiliary('library');if(window.document.getElementById('library-panel')?.classList.contains('collapsed')){librarySearchPending.current=true;setShowLibrary(true);}else window.document.getElementById('library-search')?.focus();};
   useEffect(()=>{try{localStorage.setItem('paperdesk-library-collapsed',String(!showLibrary));}catch{}if(showLibrary&&!readingFocus&&librarySearchPending.current){librarySearchPending.current=false;window.document.getElementById('library-search')?.focus();}},[showLibrary,readingFocus,activeAuxiliary]);
   const visiblePanels=workspacePanels({library:showLibrary,notes:Boolean(current)&&showNotes,navigation:Boolean(current)&&tocOpen},{focused:readingFocus,width:viewportWidth,active:activeAuxiliary});
-  const toggleLibrary=()=>{setActiveAuxiliary(visiblePanels.library?'none':'library');if(visiblePanels.library){setShowLibrary(false);requestAnimationFrame(()=>window.document.querySelector('.library-toggle')?.focus());}else{setReadingFocus(false);setShowLibrary(true);}};
+  const toggleLibrary=()=>{setActiveAuxiliary(visiblePanels.library?'none':'library');if(visiblePanels.library){setShowLibrary(false);requestAnimationFrame(()=>window.document.querySelector('.library-toggle')?.focus());}else{setReadingFocus(false);setShowLibrary(true);setTocOpen(false);}};
   // Heartbeats and completed saves carry the revision they started from. A
   // delayed response must not roll a newer save (or a different book) backward.
   const savedDoc=useCallback((doc,expectedRevision)=>{if(!doc)return;const apply=d=>d?.id===doc.id&&(expectedRevision===undefined||d.notesRevision===expectedRevision||d.notesRevision===doc.notesRevision)?{...d,...doc,folderId:d.folderId}:d;setDocuments(ds=>ds.map(apply));setCurrent(apply);},[]);
@@ -280,10 +280,10 @@ export default function App() {
   const selectSideNav=tab=>{
     if(bookmarkStateRef.current.busy||desktopBusy.current)return;
     if(tab==='library'){setTocOpen(false);setActiveAuxiliary('library');return;}
-    if(tocOpen&&navigationTab===tab){setTocOpen(false);setActiveAuxiliary('library');return;}
+    if(visiblePanels.navigation&&navigationTab===tab){setTocOpen(false);setActiveAuxiliary('library');return;}
     setNavigationTab(tab);setTocOpen(true);setActiveAuxiliary('navigation');
   };
-  const activeSideNavTab=tocOpen&&current?(navigationTab==='bookmarks'?'bookmarks':'contents'):'library';
+  const activeSideNavTab=visiblePanels.navigation&&current?(navigationTab==='bookmarks'?'bookmarks':'contents'):'library';
   const toggleNotes=()=>{setActiveAuxiliary(visiblePanels.notes?'none':'notes');if(visiblePanels.notes){setShowNotes(false);requestAnimationFrame(()=>window.document.querySelector('.panel-toggle')?.focus());}else{setReadingFocus(false);setShowNotes(true);}};
   const revealNotes=()=>{setReadingFocus(false);setActiveAuxiliary('notes');setShowNotes(true);};
   const chooseTab=value=>{setTab(value);revealNotes();};
@@ -522,7 +522,7 @@ export default function App() {
         </div>
       </header>
       {current?<div className={`reading-layout ${visiblePanels.notes?'':'notes-hidden'}`}>
-        <Reader readingSnapshotRef={readingSnapshotRef} document={current} page={page} onPage={changePage} annotations={annotations} selection={selection} onSelection={setSelection} selectionLocked={opening||Boolean(knowledgeDraft)||modal||translationSettingsOpen||storageOpen||vaultPickerOpen||vaultPreparing||desktopSwitching} find={find} focusedAnnotation={focused} sourceFocus={sourceFocus} onDismissSource={dismissSourceFocus} historyState={historyState} onHistory={travelHistory} focusTick={focusTick} tocOpen={visiblePanels.navigation||(visiblePanels.library&&tocOpen)} navigationTab={navigationTab} onNavigationTabChange={setNavigationTab} onToggleToc={toggleToc} onBookmarkStateChange={bookmarksChanged} toolbarSlot={toolbarSlot} sidebarNavSlot={sidebarNavSlot} sidebarVisible={visiblePanels.library}/>
+        <Reader readingSnapshotRef={readingSnapshotRef} document={current} page={page} onPage={changePage} annotations={annotations} selection={selection} onSelection={setSelection} selectionLocked={opening||Boolean(knowledgeDraft)||modal||translationSettingsOpen||storageOpen||vaultPickerOpen||vaultPreparing||desktopSwitching} find={find} focusedAnnotation={focused} sourceFocus={sourceFocus} onDismissSource={dismissSourceFocus} historyState={historyState} onHistory={travelHistory} focusTick={focusTick} tocOpen={visiblePanels.navigation} navigationTab={navigationTab} onNavigationTabChange={setNavigationTab} onToggleToc={toggleToc} onBookmarkStateChange={bookmarksChanged} toolbarSlot={toolbarSlot} sidebarNavSlot={sidebarNavSlot} sidebarVisible={visiblePanels.library}/>
         <aside id="notes-panel" style={notebook.style} className={`notes-panel ${visiblePanels.notes?'':'collapsed'}`} aria-label="笔记与批注" inert={opening||!visiblePanels.notes||undefined} onKeyDown={event=>{if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();toggleNotes();}}}>
           {notebook.separator}
           <div className="v2-rail-header">
