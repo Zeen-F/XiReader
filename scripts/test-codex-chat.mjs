@@ -19,7 +19,7 @@ try{
  await expect(page.locator('.pdf-paper[data-page="1"] .textLayer')).toBeVisible({timeout:30000});
  await page.getByRole('tab',{name:'Codex',exact:true}).click();await page.getByRole('button',{name:'开始 Codex 对话',exact:true}).click();
  const text=page.locator('.textLayer span').filter({hasText:/^Reading with intention$/});await expect(text).toBeVisible();const box=await text.boundingBox();await page.mouse.move(box.x+1,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width-1,box.y+box.height/2,{steps:5});await page.mouse.up();
- await page.getByRole('button',{name:'问 Codex',exact:true}).click();
+ await expect(page.locator('.codex-live-context')).toContainText('选区 · 第 1 页');
  await page.getByLabel('发给 Codex 的问题').fill('Synthetic browser question');await page.getByRole('button',{name:'核对上下文',exact:true}).click();await expect(page.locator('.codex-snapshot')).toContainText('将发送的参考');
  await expect(page.locator('.codex-snapshot')).toContainText('Reading with intention');await expect(page.locator('.codex-snapshot')).toContainText('选区 · 第 1 页');await expect(page.locator('.codex-snapshot')).toContainText('可见范围：第 1 页');
  assert.equal(mock.calls.length,0,'preview must not spawn model');

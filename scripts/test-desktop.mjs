@@ -175,11 +175,9 @@ try {
   console.log('Desktop pointer selection:', JSON.stringify(selectionDiagnostic));
   await expect(page.locator('.selection-summary p')).toHaveText('Reading with intention');
   assert.match(readerSessionId, /^[0-9a-f-]{36}$/);
-  await page.getByRole('button', { name: '交给 Codex', exact: true }).click();
-  await page.keyboard.press('Shift');
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await expect(page.locator('.codex-status')).toHaveAttribute('data-shared', 'true');
-  await expect.poll(async () => (await request(`/reader-context?sessionId=${readerSessionId}`)).selection?.text).toBe('Reading with intention');
+  await expect(page.getByRole('button', { name: '问 Codex', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '交给 Codex', exact: true })).toHaveCount(0);
+  await expect.poll(async () => (await request(`/reader-context?sessionId=${readerSessionId}`)).selection).toBeNull();
   await page.getByRole('button', { name: '高亮并批注', exact: true }).click();
   const annotationDialog = page.getByRole('dialog', { name: /高亮与批注/ });
   await expect(annotationDialog.locator('blockquote')).toHaveText('Reading with intention');
