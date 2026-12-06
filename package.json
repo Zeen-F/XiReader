@@ -29,17 +29,15 @@
     "test:desktop": "node scripts/test-isolated.mjs scripts/test-desktop.mjs",
     "test:desktop:reliability": "node scripts/test-isolated.mjs tests/desktop-reliability.mjs",
     "release:checksums": "node scripts/release-checksums.mjs",
-    "browser:dist": "npm run build && node scripts/package-browser.mjs"
+    "browser:dist": "npm run build && node scripts/package-browser.mjs",
+    "clean:artifacts": "node scripts/clean-artifacts.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.1",
     "@napi-rs/canvas": "1.0.10",
     "express": "5.2.1",
-    "lucide-react": "^0.577.0",
     "multer": "2.5.0",
     "pdfjs-dist": "6.4.299",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
     "undici": "7.30.1",
     "zod": "4.6.7"
   },
@@ -47,6 +45,9 @@
     "@playwright/test": "1.63.0",
     "electron": "44.9.3",
     "electron-builder": "26.15.3",
+    "lucide-react": "^0.577.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
     "vite": "8.3.5"
   }
 }

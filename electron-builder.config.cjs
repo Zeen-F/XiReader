@@ -32,6 +32,12 @@ module.exports = {
     '!release{,/**/*}',
     '!**/{.env,.env.*}',
     '!**/*.{sqlite,sqlite-*,db,db-*,log}',
+    '!**/*.map',
+    '!**/*.d.ts',
+    '!**/*.d.mts',
+    '!node_modules/pdfjs-dist/types/**/*',
+    '!node_modules/pdfjs-dist/web/**/*',
+    '!node_modules/pdfjs-dist/build/**/*',
   ],
   artifactName: 'Paperdesk-${version}-mac-${arch}.${ext}',
   mac: {
