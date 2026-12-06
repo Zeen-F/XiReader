@@ -348,6 +348,7 @@ try {
   await page.screenshot({ path: path.join(artifacts, `${label}-reader-restarted.png`) });
   await quit();
   await launch();
+  await expect(page.getByLabel('PDF 第 1 页', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '展开书签', exact: true }).click();
   const reopenedBookmarks = page.getByRole('region', { name: '个人书签', exact: true });
   await reopenedBookmarks.getByRole('button', { name: `书签：${bookmark.title}，PDF 第 2 页`, exact: true }).click();
