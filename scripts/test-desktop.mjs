@@ -321,12 +321,18 @@ try {
   const restoredEditor = page.getByRole('textbox', { name: '笔记', exact: true });
   await expect(restoredEditor).toHaveValue(existingNotes);
   await expect(restoredEditor).toBeEditable();
+  const ensureLibraryVisible = async () => {
+    const expand = page.getByRole('button', { name: '展开文献栏', exact: true });
+    if (await expand.isVisible()) await expand.click();
+  };
+  await ensureLibraryVisible();
   await page.getByRole('button', { name: '主题：墨夜', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'ink');
   await quit();
   page = await launch();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'ink');
   await expect(page.getByRole('textbox', { name: '笔记', exact: true })).toHaveValue(existingNotes);
+  await ensureLibraryVisible();
   await page.getByRole('button', { name: '主题：素纸', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'paper');
   assert.equal(JSON.parse(await readFile(path.join(userData, 'desktop-settings.json'), 'utf8')).dataDir, fixtureLibrary);
