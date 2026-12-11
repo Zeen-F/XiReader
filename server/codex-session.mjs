@@ -45,22 +45,28 @@ export class CodexReadingSession extends EventEmitter {
         :await this.rpc.request('thread/start',params);
       if(!response?.thread?.id||this.state.threadId&&response.thread.id!==this.state.threadId)throw new Error('Codex 返回了不匹配的会话身份。');
       if(response.sandbox?.type!=='readOnly'||response.approvalsReviewer!=='user')throw new Error('Codex 未确认所需只读权限；没有发送问题。');
-      if(!this.state.threadId)this.state.readingToolVersion=1;this.state.threadId=response.thread.id;this.persist();
+      if(!this.state.threadId)this.state.readingToolVersion=1;
+      this.state.threadId=response.thread.id;
+      this.state.engine='codex-cli';
+      this.state.threadIds={...(this.state.threadIds||{}),'codex-cli':response.thread.id};
+      this.persist();
       await this.rpc.verifyReadingThread?.(response.thread.id);this.bound=true;
     })();
     try{await this.binding;}finally{this.binding=null;}
   }
-  async send({requestId,question,snapshot,previewId,beforeDispatch,modelSelection}){
+  async send({requestId,question,snapshot,previewId,beforeDispatch,modelSelection,historyExcerpt='',engine='codex-cli'}){
     if(this.disposed)throw new Error('会话不可用，请先恢复本机存储。');
     this.assertSnapshot(snapshot);
     if(typeof requestId!=='string'||!/^[a-zA-Z0-9-]{8,80}$/.test(requestId))throw new Error('缺少有效发送标识。');
-    const prompt=readingPrompt(question,snapshot),fingerprint=createHash('sha256').update(modelSelection?JSON.stringify({prompt,modelSelection}):prompt).digest('hex');
+    const prompt=readingPrompt(question,snapshot);
+    const fingerprintInput=historyExcerpt||modelSelection?JSON.stringify({prompt,modelSelection,historyExcerpt:historyExcerpt||undefined}):prompt;
+    const fingerprint=createHash('sha256').update(fingerprintInput).digest('hex');
     const existing=this.state.turns.find(t=>t.requestId===requestId);
     if(existing){if(existing.fingerprint!==fingerprint)throw new Error('同一请求不能携带不同内容。');return this.view();}
     if(this.operation||this.active()||this.state.turns.some(t=>t.status==='uncertain'))throw new Error('请先等待或核对上一轮回答。');
     if(this.state.turns.length>=100)throw new Error('本会话已达 100 轮，请另开会话；原记录保留。');
     this.operation=true;this.cancelRequested=false;
-    const turn={requestId,...(previewId?{previewId}:{}),fingerprint,question,snapshot:structuredClone(snapshot),...(modelSelection?{modelSelection}:{}),status:'preparing',turnId:null,items:[],approvals:[],toolReads:[],createdAt:new Date().toISOString()};
+    const turn={requestId,...(previewId?{previewId}:{}),fingerprint,question,engine,snapshot:structuredClone(snapshot),...(modelSelection?{modelSelection}:{}),status:'preparing',turnId:null,items:[],approvals:[],toolReads:[],createdAt:new Date().toISOString()};
     this.state.turns.push(turn);
     let dispatched=false;
     try{
@@ -69,7 +75,8 @@ export class CodexReadingSession extends EventEmitter {
       await beforeDispatch?.();
       if(this.cancelRequested){turn.status='interrupted';this.persist();return this.view();}
       turn.status='sending';this.persist();dispatched=true;
-      const response=await this.rpc.request('turn/start',{threadId:this.state.threadId,...(modelSelection?{model:modelSelection.model,effort:modelSelection.effort}:{}),...readingTurnInput(question,snapshot,requestId),environments:[],approvalPolicy:'on-request',approvalsReviewer:'user',sandboxPolicy:{type:'readOnly',networkAccess:false}});
+      const turnQuestion=historyExcerpt&&historyExcerpt.trim()?`【前序对话摘录】\n${historyExcerpt.trim()}\n\n${question}`:question;
+      const response=await this.rpc.request('turn/start',{threadId:this.state.threadId,...(modelSelection?{model:modelSelection.model,effort:modelSelection.effort}:{}),...readingTurnInput(turnQuestion,snapshot,requestId),environments:[],approvalPolicy:'on-request',approvalsReviewer:'user',sandboxPolicy:{type:'readOnly',networkAccess:false}});
       if(!response?.turn?.id)throw new Error('Codex 未返回轮次身份。');
       if(turn.turnId&&turn.turnId!==response.turn.id)throw new Error('Codex 返回了不匹配的轮次身份。');
       turn.turnId=response.turn.id;

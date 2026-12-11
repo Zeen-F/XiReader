@@ -7,6 +7,7 @@ import { workspacePanels } from './reading-workspace-state.mjs';
 import { useReadingPaneResize, useWorkspaceWidth } from './ReadingPaneResize.jsx';
 import LegacyDiscussionHistory from './LegacyDiscussionHistory.jsx';
 import {codexMessageSource} from '../shared/codex-message-source.mjs';
+import {cliEngineMeta} from '../shared/cli-engines.mjs';
 import CodexChat from './CodexChat.jsx';
 import Notes from './Notes.jsx';
 import VaultSettings from './VaultSettings.jsx';
@@ -321,7 +322,8 @@ export default function App() {
     if(turn?.status!=='completed'||!item?.text)throw new Error('只能保存已完成的真实回答。');
     if(currentIdRef.current!==docId)throw new Error('当前文献已变化，未保存。');
     const source=codexMessageSource({libraryId:lib,documentId:docId,sessionId,requestId});
-    const block=`Codex AI 解读 · PDF 第 ${turn.snapshot.page} 页（用户选择保存，请核对原文）\n\n${item.text}\n\n[查看原对话](${source})`;
+    const engineLabel=cliEngineMeta(turn.engine).label;
+    const block=`${engineLabel} AI 解读 · PDF 第 ${turn.snapshot.page} 页（用户选择保存，请核对原文）\n\n${item.text}\n\n[查看原对话](${source})`;
     if(target==='notes'){if(!notesRef.current)throw new Error('笔记尚未准备好。');await notesRef.current.appendFromCodex(block,source);return;}
     if(target!=='annotation'||!turn.snapshot.annotation)throw new Error('本轮没有关联批注，请保存到笔记或先针对批注提问。');
     const fresh=await api(`/documents/${docId}?expectedLibraryId=${lib}`),anchor=turn.snapshot.annotation,a=fresh.annotations.find(a=>a.id===anchor.id);
@@ -377,7 +379,8 @@ export default function App() {
     const rects=anchor?.rects?.length?anchor.rects:[{x:0.04,y:0.04,width:0.92,height:0.92}];
     const quote=anchor?.quote||turn.snapshot?.selection?.quote||'';
     const targetPage=anchor?.page||turn.snapshot?.page||page;
-    setKnowledgeDraft({documentId:current.id,page:targetPage,rects,quote,initialComment:`Codex AI 解读 · PDF 第 ${targetPage} 页（请核对原文）：\n\n${item.text}`});
+    const engineLabel=cliEngineMeta(turn.engine).label;
+    setKnowledgeDraft({documentId:current.id,page:targetPage,rects,quote,initialComment:`${engineLabel} AI 解读 · PDF 第 ${targetPage} 页（请核对原文）：\n\n${item.text}`});
   };
   const createAnnotation=async()=>{
     if(annotationBusy||!selection||!current||selection.documentId!==current.id)return;
@@ -526,7 +529,7 @@ export default function App() {
         <aside id="notes-panel" style={notebook.style} className={`notes-panel ${visiblePanels.notes?'':'collapsed'}`} aria-label="笔记与批注" inert={opening||!visiblePanels.notes||undefined} onKeyDown={event=>{if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();toggleNotes();}}}>
           {notebook.separator}
           <div className="v2-rail-header">
-            <div className="panel-tabs" role="tablist" aria-label="阅读工作区内容" onKeyDown={tabKeyboard}>{[['codex','Codex',MessageSquare],['annotations','批注',Highlighter],['notes','笔记',Pencil]].map(([value,label,Icon])=><button key={value} id={`tab-${value}`} role="tab" aria-selected={tab===value} aria-controls={`content-${value}`} tabIndex={tab===value?0:-1} className={tab===value?'selected':''} onClick={()=>setTab(value)}><Icon size={13}/> {label}{value==='annotations'&&<span>{annotations.length}</span>}</button>)}</div>
+            <div className="panel-tabs" role="tablist" aria-label="阅读工作区内容" onKeyDown={tabKeyboard}>{[['codex','AI',MessageSquare],['annotations','批注',Highlighter],['notes','笔记',Pencil]].map(([value,label,Icon])=><button key={value} id={`tab-${value}`} role="tab" aria-selected={tab===value} aria-controls={`content-${value}`} tabIndex={tab===value?0:-1} className={tab===value?'selected':''} onClick={()=>setTab(value)}><Icon size={13}/> {label}{value==='annotations'&&<span>{annotations.length}</span>}</button>)}</div>
             <button className="icon-button small" aria-label="关闭阅读工作区" onClick={toggleNotes}><X size={15}/></button>
           </div>
           <div id="content-notes" role="tabpanel" aria-labelledby="tab-notes" hidden={tab!=='notes'} className={tab==='notes'?'panel-content':'panel-content invisible'}>{libraryId?<Notes key={`${libraryId}:${current.id}`} libraryId={libraryId} ref={notesRef} document={current} onSaved={savedDoc} onError={notify} onDirtyChange={notesDirtyChanged} storageMode={storage?.mode} onOpenCodexSource={openCodexSource}/>:<p className="panel-loading" role="status">正在核对资料库身份；确认前笔记只读。</p>}</div>

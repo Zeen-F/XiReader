@@ -4,6 +4,12 @@ import { ArrowUp, Eye, LoaderCircle, Square, X } from 'lucide-react';
 import CodexContextTray from './CodexContextTray.jsx';
 import CodexConnection from './CodexConnection.jsx';
 import CodexMarkdown from './codex-markdown.jsx';
+import {
+  CLI_ENGINES,
+  DEFAULT_CLI_ENGINE,
+  cliEngineMeta,
+  isCliEngine,
+} from '../shared/cli-engines.mjs';
 import { api } from './api.js';
 import { createDiscussionDraftStore } from './discussion-drafts.mjs';
 import './codex-chat.css';
@@ -24,10 +30,12 @@ const labels = {
 
 function Composer({
   libraryId, document, session, onSession, capture, annotation, onStateChange,
-  onSaveAnswer, onSendAnswerToKnowledge, vaultMode, connection, modelSelection,
-  onConnection, onModelSelection, readingPage, selection, onExplicitTurn,
-  initialSelectionIncluded = true,
+  onSaveAnswer, onSendAnswerToKnowledge, vaultMode, engine, engines, onEngineChange,
+  connection, modelSelection, onConnection, onModelSelection, readingPage, selection,
+  onExplicitTurn, initialSelectionIncluded = true,
 }) {
+  const engineMeta = cliEngineMeta(engine);
+  const engineLabel = engineMeta.label;
   const [draftStore] = useState(() => createDiscussionDraftStore({
     libraryId, documentId: document.id, threadId: `codex:${session.id}`, owner: ownerId,
   }));
@@ -111,20 +119,20 @@ function Composer({
       selection: includeSelection ? reading.selection : null,
       libraryId,
       includeContext: include,
-      allowDocumentRead: include && allowRead,
+      allowDocumentRead: include && engineMeta.supportsDocumentRead && allowRead,
       mode,
       annotationId: mode === 'annotation' ? annotation?.id || null : null,
     };
   };
 
   const invalidate = () => { ++previewSequence.current; setPreview(null); request.current = null; };
-  useEffect(() => { invalidate(); }, [include, includeSelection, mode, allowRead, annotation?.id, annotation?.comment]);
+  useEffect(() => { invalidate(); }, [include, includeSelection, mode, allowRead, engine, annotation?.id, annotation?.comment]);
   useEffect(() => {
     if (annotation?.id) {
       setMode('annotation');
       setInclude(true);
       setNotice(`已将下一条消息的引用切换到 PDF 第 ${annotation.page} 页批注；历史和草稿未改变。`);
-      window.document.querySelector('.codex-chat textarea[aria-label="发给 Codex 的问题"]')?.focus();
+      window.document.querySelector('.codex-chat .v2-composer-card textarea')?.focus();
     }
   }, [annotation?.focusRequest]);
 
@@ -136,7 +144,7 @@ function Composer({
     }
   }, [selection]);
   useEffect(() => { if (!annotation?.id) setMode('follow'); }, [annotation?.id]);
-  useEffect(() => { request.current = null; }, [modelSelection?.model, modelSelection?.effort]);
+  useEffect(() => { request.current = null; }, [modelSelection?.model, modelSelection?.effort, engine]);
 
   const saveAnswer = async () => {
     if (lock.current || !saveReview) return;
@@ -214,6 +222,7 @@ function Composer({
         libraryId,
         requestId: crypto.randomUUID(),
         question: draft.question.trim(),
+        engine,
         modelSelection,
         previewId,
         capture: snapCapture,
@@ -274,7 +283,9 @@ function Composer({
         className="codex-chat-history"
         aria-label="Codex 对话记录"
       >
-        {session.turns.map(turn => (
+        {session.turns.map(turn => {
+          const turnMeta = cliEngineMeta(turn.engine);
+          return (
           <li key={turn.requestId} data-codex-turn={turn.requestId}>
             <div className="codex-question">
               <header className="codex-role-heading">
@@ -294,7 +305,7 @@ function Composer({
             </div>
             <div className="codex-answer">
               <header className="codex-role-heading">
-                <strong><span aria-hidden="true" className="codex-role-mark">C</span> Codex</strong>
+                <strong><span aria-hidden="true" className="codex-role-mark">{turnMeta.badge}</span> {turnMeta.label}</strong>
                 <small className={`codex-turn-status status-${turn.status}`} role="status">{labels[turn.status]}</small>
               </header>
               {turn.items.length > 1 && (
@@ -307,14 +318,14 @@ function Composer({
               {activeStates.has(turn.status) && !turn.items.length && (
                 <p className="codex-response-pending">
                   {turn.retrying
-                    ? '网络或连接短暂波动，Codex 正在自动重试…'
+                    ? `网络或连接短暂波动，${turnMeta.label} 正在自动重试…`
                     : turn.toolReads?.some(t => t.status === 'running')
                       ? '正在补读文献…'
-                      : '请求已接收，等待 Codex 输出…'}
+                      : `请求已接收，等待 ${turnMeta.label} 输出…`}
                 </p>
               )}
               {activeStates.has(turn.status) && turn.items.length > 0 && turn.retrying && (
-                <p className="codex-response-pending" role="status">网络波动，Codex 正在自动重试续传…</p>
+                <p className="codex-response-pending" role="status">网络波动，{turnMeta.label} 正在自动重试续传…</p>
               )}
               {turn.modelSelection && (
                 <small>{turn.modelSelection.model} · {turn.modelSelection.effort || '默认推理'}</small>
@@ -359,11 +370,12 @@ function Composer({
               ))}
             </div>
           </li>
-        ))}
+          );
+        })}
       </ol>
 
       {!session.turns.length && (
-        <p className="codex-empty">直接向 Codex 提问当前阅读内容；发送时会自动附带并冻结当前页与选区参考。</p>
+        <p className="codex-empty">直接向 {engineLabel} 提问当前阅读内容；发送时会自动附带并冻结当前页与选区参考。</p>
       )}
 
       <div className="codex-composer v2-claudian-composer">
@@ -394,13 +406,22 @@ function Composer({
             <span>附带阅读</span>
           </label>
           {include && (
-            <label className={`v2-ctx-pill ${allowRead ? 'active' : ''}`} title="允许 Codex 本轮按需补读本篇 PDF（每次最多 3 页，最多 4 次）">
-              <input type="checkbox" aria-label="允许本轮按需补读本篇 PDF（每次最多 3 页）" checked={allowRead} disabled={busy} onChange={e => setAllowRead(e.target.checked)} />
+            <label
+              className={`v2-ctx-pill ${engineMeta.supportsDocumentRead && allowRead ? 'active' : ''}`}
+              title={engineMeta.supportsDocumentRead ? '允许 Codex 本轮按需补读本篇 PDF（每次最多 3 页，最多 4 次）' : '当前仅 Codex CLI 支持按需翻页补读'}
+            >
+              <input
+                type="checkbox"
+                aria-label="允许本轮按需补读本篇 PDF（每次最多 3 页）"
+                checked={engineMeta.supportsDocumentRead && allowRead}
+                disabled={busy || !engineMeta.supportsDocumentRead}
+                onChange={e => setAllowRead(e.target.checked)}
+              />
               <span>允许补读</span>
             </label>
           )}
           {include && annotation && (
-            <select aria-label="Codex 参考方式" value={mode} disabled={busy} onChange={e => setMode(e.target.value)}>
+            <select aria-label={`${engineLabel} 参考方式`} value={mode} disabled={busy} onChange={e => setMode(e.target.value)}>
               <option value="follow">跟随阅读</option>
               <option value="annotation">固定批注</option>
             </select>
@@ -429,6 +450,9 @@ function Composer({
         {connection.state !== 'ready' && (
           <CodexConnection
             compact
+            autoCheck={engine !== DEFAULT_CLI_ENGINE}
+            engine={engine}
+            engines={engines}
             connection={connection}
             onConnection={onConnection}
             selection={modelSelection}
@@ -440,11 +464,11 @@ function Composer({
         {/* Layer 2 & 3: Unified Claudian input card + single-row bottom toolbar */}
         <div className="v2-composer-card">
           <textarea
-            aria-label="发给 Codex 的问题"
+            aria-label={`发给 ${engineLabel} 的问题`}
             value={draft.question}
             maxLength={12000}
             disabled={busy}
-            placeholder="向 Codex 提问当前页或选区…（⌘↵ 发送）"
+            placeholder={`向 ${engineLabel} 提问当前页或选区…（⌘↵ 发送）`}
             onChange={e => { request.current = null; store({ ...draft, question: e.target.value }); }}
             onKeyDown={e => {
               if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
@@ -455,9 +479,24 @@ function Composer({
           />
           <div className="v2-composer-toolbar">
             <div className="v2-composer-toolbar-left">
+              <select
+                className="v2-engine-select"
+                aria-label="选择 AI 引擎"
+                title="切换本机 AI CLI 引擎"
+                value={engine}
+                disabled={busy || active}
+                onChange={e => onEngineChange(e.target.value)}
+              >
+                {engines.map(item => (
+                  <option key={item.id} value={item.id}>{item.label}</option>
+                ))}
+              </select>
               {connection.state === 'ready' && (
                 <CodexConnection
                   compact
+                  autoCheck={engine !== DEFAULT_CLI_ENGINE}
+                  engine={engine}
+                  engines={engines}
                   connection={connection}
                   onConnection={onConnection}
                   selection={modelSelection}
@@ -471,7 +510,7 @@ function Composer({
                 type="button"
                 className={`v2-composer-icon-btn ${preview ? 'active' : ''}`}
                 aria-label="核对上下文"
-                title="预览将发送给 Codex 的完整上下文（可选）"
+                title={`预览将发送给 ${engineLabel} 的完整上下文（可选）`}
                 disabled={busy || active || uncertain}
                 onClick={check}
               >
@@ -492,8 +531,8 @@ function Composer({
               <button
                 type="button"
                 className="primary-button v2-composer-send-btn"
-                aria-label="发送给 Codex"
-                title={connection.state !== 'ready' ? '请先连接 Codex' : '发送给 Codex（⌘↵）'}
+                aria-label={`发送给 ${engineLabel}`}
+                title={connection.state !== 'ready' ? `请先连接 ${engineLabel}` : `发送给 ${engineLabel}（⌘↵）`}
                 disabled={!canSend}
                 onClick={send}
               >
@@ -516,7 +555,7 @@ function Composer({
       {saveReview && createPortal(
         <dialog
           ref={saveDialog}
-          aria-label="核对保存的 Codex 回答"
+          aria-label={`核对保存的 ${cliEngineMeta(saveReview.turn.engine).label} 回答`}
           className="codex-save-dialog"
           onKeyDown={event => {
             if (event.key === 'Escape') {
@@ -583,12 +622,46 @@ function CodexChat({
   libraryId, document, page, selection, annotation, readingSnapshotRef,
   onStateChange, target, onSaveAnswer, onSendAnswerToKnowledge, vaultMode,
 }) {
-  const [connection, setConnection] = useState({
-    state: 'disconnected',
-    message: '连接后可选择真实模型与推理强度；连接检查不发送阅读资料。',
-    models: [],
+  const [engine, setEngineState] = useState(() => {
+    try {
+      const saved = localStorage.getItem('paperdesk-cli-engine');
+      return isCliEngine(saved) ? saved : DEFAULT_CLI_ENGINE;
+    } catch {
+      return DEFAULT_CLI_ENGINE;
+    }
   });
-  const [modelSelection, setModelSelection] = useState(null);
+  const setEngine = useCallback((next) => {
+    const valid = isCliEngine(next) ? next : DEFAULT_CLI_ENGINE;
+    setEngineState(valid);
+    try { localStorage.setItem('paperdesk-cli-engine', valid); } catch { /* ignore */ }
+  }, []);
+  const [connections, setConnections] = useState(() =>
+    Object.fromEntries(
+      CLI_ENGINES.map((item) => [
+        item.id,
+        {
+          state: 'disconnected',
+          message: '连接后可选择真实模型与推理强度；连接检查不发送阅读资料。',
+          models: [],
+        },
+      ]),
+    ),
+  );
+  const [modelSelections, setModelSelections] = useState({});
+  const updateConnection = useCallback((targetEngine, valueOrUpdater) => {
+    setConnections((prev) => {
+      const currentConn = prev[targetEngine];
+      const nextConn =
+        typeof valueOrUpdater === 'function' ? valueOrUpdater(currentConn) : valueOrUpdater;
+      if (JSON.stringify(currentConn) === JSON.stringify(nextConn)) return prev;
+      return { ...prev, [targetEngine]: nextConn };
+    });
+  }, []);
+  const updateModelSelection = useCallback((nextSelection) => {
+    setModelSelections((prev) => ({ ...prev, [engine]: nextSelection }));
+  }, [engine]);
+  const connection = connections[engine];
+  const modelSelection = modelSelections[engine] || null;
   const [sessions, setSessions] = useState([]);
   const [current, setCurrent] = useState(null);
   const [error, setError] = useState('');
@@ -613,19 +686,30 @@ function CodexChat({
   const base = `/documents/${document.id}/codex`;
 
   useEffect(() => {
-    if (connection.state !== 'ready') return;
-    const prior = current?.turns.at(-1)?.modelSelection;
-    setModelSelection(previous => {
+    if (connection?.state !== 'ready' || !connection.models?.length) return;
+    const prior = [...(current?.turns || [])]
+      .reverse()
+      .find((t) => (t.engine || DEFAULT_CLI_ENGINE) === engine)?.modelSelection;
+    setModelSelections((prevMap) => {
+      const previous = prevMap[engine];
       const wanted = prior || previous;
       const model = connection.models.find(m => m.id === wanted?.model)
         || connection.models.find(m => m.isDefault)
         || connection.models[0];
-      return {
+      if (!model) return prevMap;
+      const nextSel = {
         model: model.id,
-        effort: model.efforts.includes(wanted?.effort) ? wanted.effort : model.defaultEffort,
+        effort: model.efforts.includes(wanted?.effort) ? wanted.effort : (model.defaultEffort ?? null),
       };
+      if (
+        previous?.model === nextSel.model &&
+        (previous?.effort ?? null) === (nextSel.effort ?? null)
+      ) {
+        return prevMap;
+      }
+      return { ...prevMap, [engine]: nextSel };
     });
-  }, [connection, current?.id]);
+  }, [connection, current?.id, engine]);
 
   const loadList = useCallback(async () => {
     const result = await api(`${base}/sessions?libraryId=${libraryId}`);
@@ -765,10 +849,14 @@ function CodexChat({
       </header>
       {!current && (
         <CodexConnection
+          autoCheck={engine !== DEFAULT_CLI_ENGINE}
+          engine={engine}
+          engines={CLI_ENGINES}
+          onEngineChange={setEngine}
           connection={connection}
-          onConnection={setConnection}
+          onConnection={updateConnection}
           selection={modelSelection}
-          onSelection={setModelSelection}
+          onSelection={updateModelSelection}
           busy={busy}
         />
       )}
@@ -786,10 +874,13 @@ function CodexChat({
           onSaveAnswer={onSaveAnswer}
           onSendAnswerToKnowledge={onSendAnswerToKnowledge}
           vaultMode={vaultMode}
+          engine={engine}
+          engines={CLI_ENGINES}
+          onEngineChange={setEngine}
           connection={connection}
           modelSelection={modelSelection}
-          onConnection={setConnection}
-          onModelSelection={setModelSelection}
+          onConnection={updateConnection}
+          onModelSelection={updateModelSelection}
           onExplicitTurn={() => setFocusedMessage(null)}
           readingPage={page}
           selection={selection}
@@ -808,7 +899,7 @@ function CodexChat({
           />
           <h3>从正在读的地方问起</h3>
           <p>新建对话后即可直接提问；发送时自动附带当前页、选区与批注，旧会话保留各轮冻结的参考。</p>
-          <button type="button" className="primary-button" disabled={busy} onClick={create}>开始 Codex 对话</button>
+          <button type="button" className="primary-button" disabled={busy} onClick={create}>开始 {cliEngineMeta(engine).label} 对话</button>
         </div>
       )}
     </section>
