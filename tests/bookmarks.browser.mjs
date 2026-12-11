@@ -47,7 +47,12 @@ async function runBookmarkMode({context,root,onPreview,mode}) {
   const remove=at=>bookRow(at).getByRole('button',{name:new RegExp(`^删除书签：.*，PDF 第 ${at} 页$`)});
   const editor=at=>page.getByRole('textbox',{name:`书签名称，PDF 第 ${at} 页`,exact:true});
   const documentButton=id=>page.locator(`[data-document-id="${id}"] .document-item`);
+  const showLibraryTab = async () => {
+    const btn = page.getByRole('button', { name: '文献库', exact: true });
+    if (await btn.isVisible() && await btn.getAttribute('aria-pressed') !== 'true') await btn.click();
+  };
   const openFixtureFolder = async () => {
+    await showLibraryTab();
     if (mode === 'vault') await page.getByRole('button', { name: 'Obsidian 文件夹：研究', exact: true }).click();
   };
   const currentPage=()=>page.getByRole('spinbutton',{name:'页码',exact:true});
@@ -62,6 +67,7 @@ async function runBookmarkMode({context,root,onPreview,mode}) {
     await expect(page.getByRole('textbox',{name:'笔记',exact:true})).toHaveValue('删除个人书签后，阅读笔记仍须保留。');
     const contents=page.getByRole('complementary',{name:'目录面板',exact:true});
     for(const id of [first.id,second.id,first.id]){
+      await showLibraryTab();
       await documentButton(id).click();
       for(let repeat=0;repeat<2;repeat++){
         await page.getByRole('button',{name:'展开目录',exact:true}).click();await expect(contents).toHaveCount(1);await expect(contents).toBeVisible();
@@ -129,11 +135,11 @@ async function runBookmarkMode({context,root,onPreview,mode}) {
     const staleBeforeSwitch=(await request(`/documents/${first.id}/bookmarks`)).data;
     let switchRead;const switchCaptured=new Promise(resolve=>{switchRead=resolve;});const switchHeld=new Promise(resolve=>{releaseRead=resolve;});
     await page.route(`${base}/api/documents/${first.id}/bookmarks`,async route=>{if(route.request().method()==='GET'){switchRead();await switchHeld;try{await route.fulfill({status:200,json:staleBeforeSwitch});}catch{}}else await route.continue();});
-    await page.getByRole('button',{name:'刷新书签',exact:true}).click();await waitGate(switchCaptured,'switch bookmark GET');await documentButton(second.id).click();
+    await page.getByRole('button',{name:'刷新书签',exact:true}).click();await waitGate(switchCaptured,'switch bookmark GET');await showLibraryTab();await documentButton(second.id).click();
     await expect(documentButton(second.id)).toHaveClass(/active/);releaseRead();releaseRead=null;await expect(page.locator('.bookmark-row')).toHaveCount(0);await page.unroute(`${base}/api/documents/${first.id}/bookmarks`);
     await expect(currentPage()).toHaveValue('1');await openBooks();await page.getByRole('button',{name:'添加当前页书签',exact:true}).click();await expect(jump(1)).toHaveAccessibleName('书签：第 1 页，PDF 第 1 页');
     await page.reload();await openFixtureFolder();await expect(documentButton(second.id)).toHaveClass(/active/);await openBooks();await expect(jump(1)).toBeVisible();await expect(bookRow(2)).toHaveCount(0);
-    await documentButton(first.id).click();await openBooks();await expect(jump(2)).toBeVisible();await expect(jump(3)).toBeVisible();await expect(bookRow(1)).toHaveCount(0);await remove(2).click();await expect(bookRow(2)).toHaveCount(0);
+    await showLibraryTab();await documentButton(first.id).click();await openBooks();await expect(jump(2)).toBeVisible();await expect(jump(3)).toBeVisible();await expect(bookRow(1)).toHaveCount(0);await remove(2).click();await expect(bookRow(2)).toHaveCount(0);
     const preserved=(await request(`/documents/${first.id}`)).data;assert.equal(preserved.document.notesZh,'删除个人书签后，阅读笔记仍须保留。');assert.ok(preserved.annotations.some(item=>item.id===annotation.id));
     const pdfResponse=await fetch(`${base}/api/documents/${first.id}/file`);assert.equal(createHash('sha256').update(Buffer.from(await pdfResponse.arrayBuffer())).digest('hex'),createHash('sha256').update(firstBytes).digest('hex'));
     if(mode==='vault'){const markdown=await readFile(path.join(vaultDir,'Paperdesk','Notes',`${first.id}.md`),'utf8');assert.ok(markdown.includes('删除个人书签后，阅读笔记仍须保留。'));assert.ok(markdown.includes('删除书签后仍保留的批注'));}

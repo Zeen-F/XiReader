@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { ArrowLeft, ArrowRight, Bookmark, ChevronLeft, ChevronRight, Highlighter, LoaderCircle, FileWarning, ListTree, ScanLine, X } from 'lucide-react';
@@ -15,7 +16,7 @@ GlobalWorkerOptions.workerSrc = workerUrl;
 const FALLBACK_PAGE = { width: 612, height: 792 };
 const endpointLayer = node => (node?.nodeType === 1 ? node : node?.parentElement)?.closest('.pdf-paper .textLayer');
 
-export default function Reader({ readingSnapshotRef, document, page, onPage, annotations, selection, onSelection, selectionLocked: externalSelectionLocked, find, focusedAnnotation, sourceFocus, onDismissSource, historyState, onHistory, focusTick, tocOpen, onToggleToc, onBookmarkStateChange }) {
+export default function Reader({ readingSnapshotRef, regionPreviewRef, document, page, onPage, annotations, selection, onSelection, selectionLocked: externalSelectionLocked, find, focusedAnnotation, sourceFocus, onDismissSource, historyState, onHistory, focusTick, tocOpen, navigationTab: controlledNavTab, onNavigationTabChange, onToggleToc, onBookmarkStateChange, toolbarSlot, sidebarNavSlot, sidebarVisible = true }) {
   const [displayOpen, setDisplayOpen] = useState(false);
   const displayButton = useRef(null);
   const [preferences, setPreferences] = useState(readDisplayPreferences);
@@ -26,7 +27,13 @@ export default function Reader({ readingSnapshotRef, document, page, onPage, ann
   const [readyPages, setReadyPages] = useState(() => new Set());
   const [pageInput, setPageInput] = useState(String(page)), [regionMode, setRegionMode] = useState(false), [selectionError, setSelectionError] = useState('');
   const [visibleWindow, setVisibleWindow] = useState({ first: 0, last: 2 });
-  const [navigationTab,setNavigationTab]=useState('contents'),[bookmarkState,setBookmarkState]=useState({busy:false,dirty:false});
+  const [internalNavTab, setInternalNavTab] = useState('contents');
+  const navigationTab = controlledNavTab || internalNavTab;
+  const setNavigationTab = useCallback(next => {
+    setInternalNavTab(next);
+    onNavigationTabChange?.(next);
+  }, [onNavigationTabChange]);
+  const [bookmarkState, setBookmarkState] = useState({ busy: false, dirty: false });
   const selectionLocked=externalSelectionLocked||bookmarkState.busy||bookmarkState.dirty;
   const scrollRef = useRef(null), readerRef = useRef(null), tocButtonRef = useRef(null), bookmarkButtonRef=useRef(null);
   const bookmarkChanged=useCallback(value=>{setBookmarkState(value);onBookmarkStateChange?.(value);},[onBookmarkStateChange]);
@@ -68,6 +75,36 @@ export default function Reader({ readingSnapshotRef, document, page, onPage, ann
   }, []);
   const pdfLoaded = Boolean(pdf) && loadedId === document.id;
   const busy = !pdfLoaded || !readyPages.has(page);
+
+  useEffect(() => {
+    if (!regionPreviewRef || !pdfLoaded) return;
+    const preview = async (documentId, pageNumber, rects) => {
+      if (documentId !== document.id || !rects?.length) throw new Error('当前文献或选区已变化，请重新选择。');
+      const left = Math.min(...rects.map(rect => rect.x));
+      const top = Math.min(...rects.map(rect => rect.y));
+      const width = Math.max(...rects.map(rect => rect.x + rect.width)) - left;
+      const height = Math.max(...rects.map(rect => rect.y + rect.height)) - top;
+      const source = await pdf.getPage(pageNumber);
+      const original = source.getViewport({ scale: 1 });
+      const scale = Math.min(2, 960 / Math.max(width * original.width, height * original.height));
+      const viewport = source.getViewport({ scale });
+      const canvas = window.document.createElement('canvas');
+      canvas.width = Math.max(1, Math.ceil(width * viewport.width));
+      canvas.height = Math.max(1, Math.ceil(height * viewport.height));
+      const canvasContext = canvas.getContext('2d');
+      if (!canvasContext) throw new Error('无法生成区域原图。');
+      await source.render({
+        canvasContext,
+        viewport,
+        transform: [1, 0, 0, 1, -left * viewport.width, -top * viewport.height],
+      }).promise;
+      return canvas.toDataURL('image/png');
+    };
+    regionPreviewRef.current = preview;
+    return () => {
+      if (regionPreviewRef.current === preview) regionPreviewRef.current = null;
+    };
+  }, [regionPreviewRef, document.id, pdf, pdfLoaded]);
 
   useEffect(() => { saveDisplayPreferences(preferences); }, [preferences]);
   useEffect(()=>{setDisplayOpen(false);},[document.id]);
@@ -370,37 +407,92 @@ export default function Reader({ readingSnapshotRef, document, page, onPage, ann
       else setPageInput(String(page));
     } else setPageInput(String(page));
   };
-  const changeDisplay = patch => {
-    if (selectionLocked) return;
-    if (Object.entries(patch).every(([key, value]) => preferences[key] === value)) return;
-    if (patch.mode || patch.count) clearSelection(); else if (selection?.kind !== 'region') clearSelection();
-    setPreferences(value => ({ ...value, ...patch }));
-    pendingJump.current = { page, documentId: document.id }; jumpInFlight.current = page;
-  };
+  const changeDisplay = useCallback(patch => {
+    if (latest.current.selectionLocked) return;
+    setPreferences(value => {
+      if (Object.entries(patch).every(([key, nextVal]) => value[key] === nextVal)) return value;
+      if (patch.mode || patch.count) clearSelection(); else if (latest.current.selection?.kind !== 'region') clearSelection();
+      pendingJump.current = { page: latest.current.page, documentId: latest.current.documentId };
+      jumpInFlight.current = latest.current.page;
+      return { ...value, ...patch };
+    });
+  }, [clearSelection]);
   const closeToc = () => { if (externalSelectionLocked||bookmarkState.busy) return; onToggleToc(false);(navigationTab==='bookmarks'?bookmarkButtonRef:tocButtonRef).current?.focus(); };
-  const toggleNavigation=tab=>{if(externalSelectionLocked||bookmarkState.busy)return;const alreadyOpen=tocOpen&&navigationTab===tab;setNavigationTab(tab);onToggleToc(!alreadyOpen);};
+  const toggleNavigation = useCallback(tab => {
+    if (externalSelectionLocked || bookmarkState.busy) return;
+    const alreadyOpen = tocOpen && navigationTab === tab;
+    setNavigationTab(tab);
+    onToggleToc(!alreadyOpen);
+  }, [externalSelectionLocked, bookmarkState.busy, tocOpen, navigationTab, onToggleToc]);
   const jumpFromToc = next => { navigate(next); if (readerRef.current.clientWidth <= 700) closeToc(); };
   // Choosing a mode is safe during tile relayout; capture layers still require ready tiles.
-  const toggleRegion = () => { if (pdfLoaded && !selectionLocked) { clearSelection(); setRegionMode(value => !value); } };
+  const toggleRegion = useCallback(() => { if (pdfLoaded && !latest.current.selectionLocked) { clearSelection(); setRegionMode(value => !value); } }, [pdfLoaded, clearSelection]);
+  useEffect(() => {
+    const zoomSteps = ['0.8', '1', '1.25', '1.5', '2'];
+    const handler = event => {
+      const state = latest.current;
+      if (state.selectionLocked || window.document.querySelector('[aria-modal="true"]')) return;
+      const inEditable = Boolean(event.target.closest('input,textarea,select,[contenteditable="true"]'));
+      if ((event.metaKey || event.ctrlKey) && !event.altKey) {
+        if (event.key === '=' || event.key === '+') {
+          event.preventDefault();
+          const curIdx = zoomSteps.indexOf(String(zoom));
+          changeDisplay({ zoom: zoomSteps[curIdx < 0 ? 2 : Math.min(zoomSteps.length - 1, curIdx + 1)] });
+          return;
+        }
+        if (event.key === '-') {
+          event.preventDefault();
+          const curIdx = zoomSteps.indexOf(String(zoom));
+          changeDisplay({ zoom: zoomSteps[curIdx < 0 ? 1 : Math.max(0, curIdx - 1)] });
+          return;
+        }
+        if (event.key === '0' && !inEditable) {
+          event.preventDefault();
+          changeDisplay({ zoom: 'fit' });
+          return;
+        }
+      }
+      if (inEditable || event.target.closest('button') || event.metaKey || event.ctrlKey || event.altKey) return;
+      if ((event.key === 'r' || event.key === 'R') && !event.shiftKey) {
+        event.preventDefault();
+        toggleRegion();
+      } else if ((event.key === 'b' || event.key === 'B') && !event.shiftKey) {
+        event.preventDefault();
+        toggleNavigation('bookmarks');
+      } else if (event.key === '[' && historyState?.back) {
+        event.preventDefault();
+        rememberViewport();
+        onHistory(-1);
+      } else if (event.key === ']' && historyState?.forward) {
+        event.preventDefault();
+        rememberViewport();
+        onHistory(1);
+      }
+    };
+    window.document.addEventListener('keydown', handler);
+    return () => window.document.removeEventListener('keydown', handler);
+  }, [zoom, changeDisplay, toggleRegion, toggleNavigation, historyState, rememberViewport, onHistory]);
   const pinnedIndex = selection?.documentId === document.id ? Math.floor((selection.page - 1) / count) : null;
   const mounted = mode === 'paged' ? [currentIndex] : groups.map((_, index) => index).filter(index => (index >= visibleWindow.first && index <= visibleWindow.last) || index === pinnedIndex || index === currentIndex);
   const mountedSet = new Set(mounted);
   const shownGroups = mode === 'paged' ? groups.slice(currentIndex, currentIndex + 1) : groups;
-  return <section className={`reader reader-${mode} ${regionMode ? 'region-mode' : ''}`} aria-label="PDF 阅读器" tabIndex={-1} ref={readerRef}>
-    <div className="reader-toolbar">
-      <div className="reader-navigation"><div className="reading-history" aria-label="阅读位置历史"><button className="icon-button" aria-label="返回上一阅读位置" title="返回上一阅读位置" disabled={!historyState?.back||selectionLocked} onClick={()=>{rememberViewport();onHistory(-1);}}><ArrowLeft size={16}/></button><button className="icon-button" aria-label="前进下一阅读位置" title="前进下一阅读位置" disabled={!historyState?.forward||selectionLocked} onClick={()=>{rememberViewport();onHistory(1);}}><ArrowRight size={16}/></button></div><button ref={tocButtonRef} className={`contents-toggle ${tocOpen&&navigationTab==='contents' ? 'selected' : ''}`} aria-label={tocOpen&&navigationTab==='contents' ? '收起目录' : '展开目录'} aria-expanded={tocOpen&&navigationTab==='contents'} aria-controls="reader-navigation-panel" disabled={externalSelectionLocked||bookmarkState.busy} onClick={() => toggleNavigation('contents')}><ListTree size={16}/><span>目录</span></button><button ref={bookmarkButtonRef} className={`contents-toggle bookmarks-toggle ${tocOpen&&navigationTab==='bookmarks'?'selected':''}`} aria-label={tocOpen&&navigationTab==='bookmarks'?'收起书签':'展开书签'} aria-expanded={tocOpen&&navigationTab==='bookmarks'} aria-controls="reader-navigation-panel" disabled={externalSelectionLocked||bookmarkState.busy} onClick={()=>toggleNavigation('bookmarks')}><Bookmark size={15}/><span>书签</span></button><div className="pager"><button className="icon-button" aria-label="上一页" disabled={currentStart <= 1 || busy || selectionLocked} onClick={() => navigate(Math.max(1, currentStart - count))}><ChevronLeft size={17}/></button><input aria-label="页码" type="number" min="1" max={document.pageCount} value={pageInput} disabled={selectionLocked} onChange={event => setPageInput(event.target.value)} onBlur={() => gotoInput()} onKeyDown={event => { if (event.key === 'Enter') gotoInput(true); }}/><span>/ {document.pageCount}</span><button className="icon-button" aria-label="下一页" disabled={currentStart + count > document.pageCount || busy || selectionLocked} onClick={() => navigate(currentStart + count)}><ChevronRight size={17}/></button></div></div>
-      <span className="reader-hint">{regionMode ? <><ScanLine size={14}/> 拖动框选区域 · Esc 取消</> : <><Highlighter size={14}/> 选中文字，留下想法</>}</span>
+  const embedNavInSidebar = Boolean(sidebarVisible && sidebarNavSlot);
+  const toolbarNode = <div className="reader-toolbar v2-inline-reader-toolbar">
+      <div className="reader-navigation"><div className="reading-history" aria-label="阅读位置历史"><button className="icon-button" aria-label="返回上一阅读位置" title="返回上一阅读位置" disabled={!historyState?.back||selectionLocked} onClick={()=>{rememberViewport();onHistory(-1);}}><ArrowLeft size={15}/></button><button className="icon-button" aria-label="前进下一阅读位置" title="前进下一阅读位置" disabled={!historyState?.forward||selectionLocked} onClick={()=>{rememberViewport();onHistory(1);}}><ArrowRight size={15}/></button></div>{!embedNavInSidebar&&<><button ref={tocButtonRef} className={`contents-toggle ${tocOpen&&navigationTab==='contents' ? 'selected' : ''}`} aria-label={tocOpen&&navigationTab==='contents' ? '收起目录' : '展开目录'} aria-expanded={tocOpen&&navigationTab==='contents'} aria-controls="reader-navigation-panel" disabled={externalSelectionLocked||bookmarkState.busy} onClick={() => toggleNavigation('contents')}><ListTree size={15}/><span>目录</span></button><button ref={bookmarkButtonRef} className={`contents-toggle bookmarks-toggle ${tocOpen&&navigationTab==='bookmarks'?'selected':''}`} aria-label={tocOpen&&navigationTab==='bookmarks'?'收起书签':'展开书签'} aria-expanded={tocOpen&&navigationTab==='bookmarks'} aria-controls="reader-navigation-panel" disabled={externalSelectionLocked||bookmarkState.busy} onClick={()=>toggleNavigation('bookmarks')}><Bookmark size={14}/><span>书签</span></button></>}<div className="pager"><button className="icon-button" aria-label="上一页" disabled={currentStart <= 1 || busy || selectionLocked} onClick={() => navigate(Math.max(1, currentStart - count))}><ChevronLeft size={15}/></button><input aria-label="页码" type="number" min="1" max={document.pageCount} value={pageInput} disabled={selectionLocked} onChange={event => setPageInput(event.target.value)} onBlur={() => gotoInput()} onKeyDown={event => { if (event.key === 'Enter') gotoInput(true); }}/><span>/ {document.pageCount}</span><button className="icon-button" aria-label="下一页" disabled={currentStart + count > document.pageCount || busy || selectionLocked} onClick={() => navigate(currentStart + count)}><ChevronRight size={15}/></button></div></div>
       <div className="reader-tools"><button ref={displayButton} className="contents-toggle display-settings-toggle" aria-label="显示设置" aria-expanded={displayOpen} aria-controls="reader-display-settings" onKeyDown={event=>{if(event.key==='Escape'&&displayOpen){event.preventDefault();event.stopPropagation();setDisplayOpen(false);}}} onClick={()=>setDisplayOpen(value=>!value)}>显示设置</button><div id="reader-display-settings" className="reader-display-settings" hidden={!displayOpen} role="group" aria-label="阅读显示设置" onKeyDown={event=>{if(event.key==='Escape'){event.stopPropagation();setDisplayOpen(false);displayButton.current?.focus();}}}><label>阅读方式<select aria-label="翻页方式" value={mode} disabled={selectionLocked} onChange={event => changeDisplay({ mode: event.target.value })}><option value="paged">左右翻页</option><option value="continuous">上下连续</option></select></label><label>每屏页数<select aria-label="页面布局" value={count} disabled={selectionLocked} onChange={event => { const next = Number(event.target.value); changeDisplay({ count: next, zoom: next > 1 ? 'page' : 'fit' }); }}>
         {PAGE_LAYOUTS.map(value => <option key={value} value={value}>{value} 页</option>)}
-      </select></label><button className="text-button" aria-label="关闭显示设置" onClick={()=>{setDisplayOpen(false);displayButton.current?.focus();}}>完成</button></div><button className="region-toggle" aria-label="区域批注" aria-pressed={regionMode} disabled={!pdfLoaded || selectionLocked} onClick={toggleRegion}><ScanLine size={16}/><span>区域批注</span></button><select aria-label="阅读缩放" value={zoom} disabled={selectionLocked} onChange={event => changeDisplay({ zoom: event.target.value })}><option value="fit">适合宽度</option><option value="page">适合整屏</option><option value="0.8">80%</option><option value="1">100%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select></div>
-    </div>
-    {(sourceFocus||focusedAnnotation||find)&&<div className="source-return-status" role="status"><span>{sourceFocus?'已定位来源选区':focusedAnnotation?'已定位来源批注':'已定位搜索结果'} · PDF 第 {page} 页</span><div className="source-return-actions">{historyState?.back&&<button className="return-reading-button" disabled={selectionLocked} onClick={()=>{rememberViewport();onHistory(-1);}} title="返回跳转前的阅读位置"><ArrowLeft size={14}/>返回阅读</button>}<button className="icon-button small" aria-label="关闭来源定位" title="移除定位标记，留在本页" disabled={selectionLocked} onClick={onDismissSource}><X size={14}/></button></div></div>}
-    <div className="reader-body">
-      <aside id="reader-navigation-panel" className="contents-panel navigation-panel" aria-label="阅读导航" hidden={!tocOpen} onKeyDown={event=>{if(event.key==='Escape'){event.stopPropagation();closeToc();}}}>
-        <div className="navigation-tabs" role="tablist" aria-label="阅读导航类型"><button role="tab" aria-selected={navigationTab==='contents'} disabled={externalSelectionLocked||bookmarkState.busy} onClick={()=>setNavigationTab('contents')}>目录</button><button role="tab" aria-selected={navigationTab==='bookmarks'} disabled={externalSelectionLocked||bookmarkState.busy} onClick={()=>setNavigationTab('bookmarks')}>书签</button></div>
+      </select></label><button className="text-button" aria-label="关闭显示设置" onClick={()=>{setDisplayOpen(false);displayButton.current?.focus();}}>完成</button></div><button className="region-toggle" aria-label="区域批注" title="区域批注 (R)" aria-pressed={regionMode} disabled={!pdfLoaded || selectionLocked} onClick={toggleRegion}><ScanLine size={15}/><span>区域</span></button><select aria-label="阅读缩放" value={zoom} disabled={selectionLocked} onChange={event => changeDisplay({ zoom: event.target.value })}><option value="fit">适合宽度</option><option value="page">适合整屏</option><option value="0.8">80%</option><option value="1">100%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select></div>
+    </div>;
+  const navPanelNode = <aside id="reader-navigation-panel" className={`contents-panel navigation-panel ${embedNavInSidebar ? 'v2-embedded-nav' : ''}`} aria-label="阅读导航" hidden={!tocOpen} onKeyDown={event=>{if(event.key==='Escape'){event.stopPropagation();closeToc();}}}>
+        {!embedNavInSidebar&&<div className="navigation-tabs" role="tablist" aria-label="阅读导航类型"><button role="tab" aria-selected={navigationTab==='contents'} disabled={externalSelectionLocked||bookmarkState.busy} onClick={()=>setNavigationTab('contents')}>目录</button><button role="tab" aria-selected={navigationTab==='bookmarks'} disabled={externalSelectionLocked||bookmarkState.busy} onClick={()=>setNavigationTab('bookmarks')}>书签</button></div>}
         {tocOpen&&navigationTab==='contents'&&<Contents key={`contents:${document.id}:${document.pdfSha256}`} document={document} page={page} onJump={jumpFromToc} onClose={closeToc} embedded disabled={selectionLocked}/>}
         <Bookmarks key={`bookmarks:${document.id}`} document={document} page={page} active={tocOpen&&navigationTab==='bookmarks'} disabled={externalSelectionLocked} onJump={jumpFromToc} onClose={closeToc} onStateChange={bookmarkChanged}/>
-      </aside>
+      </aside>;
+  return <section className={`reader reader-${mode} ${regionMode ? 'region-mode' : ''}`} aria-label="PDF 阅读器" tabIndex={-1} ref={readerRef}>
+    {toolbarSlot ? createPortal(toolbarNode, toolbarSlot) : toolbarNode}
+    {(sourceFocus||focusedAnnotation||find)&&<div className="source-return-status" role="status"><span>{sourceFocus?'已定位来源选区':focusedAnnotation?'已定位来源批注':'已定位搜索结果'} · PDF 第 {page} 页</span><div className="source-return-actions">{historyState?.back&&<button className="return-reading-button" disabled={selectionLocked} onClick={()=>{rememberViewport();onHistory(-1);}} title="返回跳转前的阅读位置"><ArrowLeft size={14}/>返回阅读</button>}<button className="icon-button small" aria-label="关闭来源定位" title="移除定位标记，留在本页" disabled={selectionLocked} onClick={onDismissSource}><X size={14}/></button></div></div>}
+    <div className="reader-body">
+      {embedNavInSidebar ? createPortal(navPanelNode, sidebarNavSlot) : navPanelNode}
       <div className="pdf-scroll" ref={scrollRef} onScroll={onScroll} onWheel={()=>{focusAnchor.current=null;}} onTouchStart={()=>{focusAnchor.current=null;}} onPointerDown={event=>{if(event.target===scrollRef.current)focusAnchor.current=null;}} onKeyDown={event=>{if(['PageDown','PageUp','Home','End','ArrowDown','ArrowUp'].includes(event.key))focusAnchor.current=null;}}>
         {busy && !error && <div className="reader-status" role="status"><LoaderCircle className="spin" size={17}/> 正在排版页面…</div>}
         {error && <div className="reader-error" role="alert"><FileWarning/><p>{error}</p><button onClick={() => window.location.reload()}>重新加载</button></div>}

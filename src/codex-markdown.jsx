@@ -1,0 +1,202 @@
+import React, { useMemo } from 'react';
+import katex from 'katex';
+
+function renderKatex(tex, displayMode) {
+  try {
+    return katex.renderToString(tex.trim(), {
+      displayMode,
+      throwOnError: false,
+      strict: 'ignore',
+      trust: false,
+      maxSize: 50,
+      maxExpand: 1000,
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Parse inline formatting (code spans, KaTeX math, bold, italic) into React nodes.
+ * Never injects arbitrary raw HTML; dangerouslySetInnerHTML is strictly limited
+ * to katex.renderToString(..., { trust: false }).
+ */
+function renderInline(text, keyPrefix) {
+  const nodes = [];
+  // Order matters: inline code first (so $ inside `...` is literal), then math, then bold/italic.
+  const token = /(`[^`\n]+`)|(\$\$[\s\S]+?\$\$)|(\\\([\s\S]+?\\\))|(\\\[[\s\S]+?\\\])|((?<!\\)\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$)|(\*\*[^*\n]+?\*\*)|(\*[^*\n]+?\*)/g;
+  let last = 0;
+  let idx = 0;
+  let match;
+  while ((match = token.exec(text)) !== null) {
+    if (match.index > last) {
+      nodes.push(text.slice(last, match.index).replace(/\\\$/g, '$'));
+    }
+    const [full, code, blockDollar, parenMath, bracketMath, inlineDollar, bold, italic] = match;
+    const key = `${keyPrefix}-${idx++}`;
+    if (code) {
+      nodes.push(<code key={key} className="codex-inline-code">{code.slice(1, -1)}</code>);
+    } else if (blockDollar || bracketMath) {
+      const expr = blockDollar ? blockDollar.slice(2, -2) : bracketMath.slice(2, -2);
+      const html = renderKatex(expr, true);
+      nodes.push(html
+        ? <span key={key} className="codex-math-block" dangerouslySetInnerHTML={{ __html: html }} />
+        : <code key={key} className="codex-inline-code">{full}</code>);
+    } else if (parenMath || inlineDollar) {
+      const expr = parenMath ? parenMath.slice(2, -2) : inlineDollar.slice(1, -1);
+      const html = renderKatex(expr, false);
+      nodes.push(html
+        ? <span key={key} className="codex-math-inline" dangerouslySetInnerHTML={{ __html: html }} />
+        : <span key={key}>{full}</span>);
+    } else if (bold) {
+      nodes.push(<strong key={key}>{renderInline(bold.slice(2, -2), `${key}b`)}</strong>);
+    } else if (italic) {
+      nodes.push(<em key={key}>{renderInline(italic.slice(1, -1), `${key}i`)}</em>);
+    }
+    last = match.index + full.length;
+  }
+  if (last < text.length) {
+    nodes.push(text.slice(last).replace(/\\\$/g, '$'));
+  }
+  return nodes;
+}
+
+export function parseCodexBlocks(source) {
+  const text = String(source || '').replace(/\r\n?/g, '\n');
+  const lines = text.split('\n');
+  const blocks = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+
+    // Fenced code block
+    const fence = line.match(/^```([a-zA-Z0-9_-]*)\s*$/);
+    if (fence) {
+      const lang = fence[1] || '';
+      const buf = [];
+      i++;
+      while (i < lines.length && !/^```\s*$/.test(lines[i])) {
+        buf.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) i++;
+      blocks.push({ type: 'code', lang, text: buf.join('\n') });
+      continue;
+    }
+
+    // Standalone display math $$ ... $$ or \[ ... \]
+    const trimmed = line.trim();
+    if (trimmed === '$$' || trimmed === '\\[') {
+      const closing = trimmed === '$$' ? '$$' : '\\]';
+      const buf = [];
+      i++;
+      while (i < lines.length && lines[i].trim() !== closing) {
+        buf.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) i++;
+      blocks.push({ type: 'math', text: buf.join('\n') });
+      continue;
+    }
+    if ((trimmed.startsWith('$$') && trimmed.endsWith('$$') && trimmed.length > 4)
+      || (trimmed.startsWith('\\[') && trimmed.endsWith('\\]') && trimmed.length > 4)) {
+      blocks.push({ type: 'math', text: trimmed.slice(2, -2) });
+      i++;
+      continue;
+    }
+
+    // Headings
+    const heading = line.match(/^(#{1,4})\s+(.+)$/);
+    if (heading) {
+      blocks.push({ type: 'heading', level: heading[1].length, text: heading[2].trim() });
+      i++;
+      continue;
+    }
+
+    // Blockquote
+    if (/^\s*>\s?/.test(line)) {
+      const buf = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+        buf.push(lines[i].replace(/^\s*>\s?/, ''));
+        i++;
+      }
+      blocks.push({ type: 'quote', text: buf.join('\n') });
+      continue;
+    }
+
+    // Unordered list
+    if (/^\s*[-*+]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*[-*+]\s+/, ''));
+        i++;
+      }
+      blocks.push({ type: 'ul', items });
+      continue;
+    }
+
+    // Ordered list
+    if (/^\s*\d+\.\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*\d+\.\s+/, ''));
+        i++;
+      }
+      blocks.push({ type: 'ol', items });
+      continue;
+    }
+
+    // Paragraph (stop on blank line or next block opener)
+    const para = [line];
+    i++;
+    while (i < lines.length && lines[i].trim()
+      && !/^```/.test(lines[i])
+      && !/^(#{1,4})\s+/.test(lines[i])
+      && !/^\s*>\s?/.test(lines[i])
+      && !/^\s*[-*+]\s+/.test(lines[i])
+      && !/^\s*\d+\.\s+/.test(lines[i])
+      && lines[i].trim() !== '$$'
+      && lines[i].trim() !== '\\[') {
+      para.push(lines[i]);
+      i++;
+    }
+    blocks.push({ type: 'p', text: para.join('\n') });
+  }
+  return blocks;
+}
+
+export default function CodexMarkdown({ text }) {
+  const blocks = useMemo(() => parseCodexBlocks(text), [text]);
+  return (
+    <div className="codex-answer-body codex-markdown">
+      {blocks.map((block, index) => {
+        const key = `b-${index}`;
+        if (block.type === 'code') {
+          return <pre key={key} className="codex-code-block" data-lang={block.lang || undefined}><code>{block.text}</code></pre>;
+        }
+        if (block.type === 'math') {
+          const html = renderKatex(block.text, true);
+          return html
+            ? <div key={key} className="codex-math-block" dangerouslySetInnerHTML={{ __html: html }} />
+            : <pre key={key} className="codex-code-block"><code>{block.text}</code></pre>;
+        }
+        if (block.type === 'heading') {
+          const Tag = block.level <= 2 ? 'h4' : 'h5';
+          return <Tag key={key} className="codex-md-heading">{renderInline(block.text, key)}</Tag>;
+        }
+        if (block.type === 'quote') {
+          return <blockquote key={key} className="codex-md-quote">{renderInline(block.text, key)}</blockquote>;
+        }
+        if (block.type === 'ul') {
+          return <ul key={key} className="codex-md-list">{block.items.map((item, j) => <li key={`${key}-${j}`}>{renderInline(item, `${key}-${j}`)}</li>)}</ul>;
+        }
+        if (block.type === 'ol') {
+          return <ol key={key} className="codex-md-list">{block.items.map((item, j) => <li key={`${key}-${j}`}>{renderInline(item, `${key}-${j}`)}</li>)}</ol>;
+        }
+        return <p key={key}>{renderInline(block.text, key)}</p>;
+      })}
+    </div>
+  );
+}

@@ -175,11 +175,9 @@ try {
   console.log('Desktop pointer selection:', JSON.stringify(selectionDiagnostic));
   await expect(page.locator('.selection-summary p')).toHaveText('Reading with intention');
   assert.match(readerSessionId, /^[0-9a-f-]{36}$/);
-  await page.getByRole('button', { name: '交给 Codex', exact: true }).click();
-  await page.keyboard.press('Shift');
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await expect(page.locator('.codex-status')).toHaveAttribute('data-shared', 'true');
-  await expect.poll(async () => (await request(`/reader-context?sessionId=${readerSessionId}`)).selection?.text).toBe('Reading with intention');
+  await expect(page.getByRole('button', { name: '问 Codex', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '交给 Codex', exact: true })).toHaveCount(0);
+  await expect.poll(async () => (await request(`/reader-context?sessionId=${readerSessionId}`)).selection).toBeNull();
   await page.getByRole('button', { name: '高亮并批注', exact: true }).click();
   const annotationDialog = page.getByRole('dialog', { name: /高亮与批注/ });
   await expect(annotationDialog.locator('blockquote')).toHaveText('Reading with intention');
@@ -319,16 +317,28 @@ try {
   await quit();
   console.log('PASS: native existing-library selection and restart preserve records and original PDF bytes');
 
-  await writeFile(path.join(userData, 'appearance.json'), JSON.stringify({ visual: 'shanlan' }));
   page = await launch();
-  assert.equal(new URL(page.url()).searchParams.get('visual'), 'shanlan');
   const restoredEditor = page.getByRole('textbox', { name: '笔记', exact: true });
   await expect(restoredEditor).toHaveValue(existingNotes);
   await expect(restoredEditor).toBeEditable();
+  const ensureLibraryVisible = async () => {
+    const expand = page.getByRole('button', { name: '展开文献栏', exact: true });
+    if (await expand.isVisible()) await expand.click();
+  };
+  await ensureLibraryVisible();
+  await page.getByRole('button', { name: '主题：墨夜', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'ink');
+  await quit();
+  page = await launch();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'ink');
+  await expect(page.getByRole('textbox', { name: '笔记', exact: true })).toHaveValue(existingNotes);
+  await ensureLibraryVisible();
+  await page.getByRole('button', { name: '主题：素纸', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'paper');
   assert.equal(JSON.parse(await readFile(path.join(userData, 'desktop-settings.json'), 'utf8')).dataDir, fixtureLibrary);
   assert.equal((await request(`/documents/${existing.id}`)).document.notesZh, existingNotes);
   await quit();
-  console.log('PASS: normal entry restores Shanlan preference with the same library and notes');
+  console.log('PASS: V2 paper/ink theme preference persists across desktop restart with the same library and notes');
 
   if (appBundle) {
     const resources = packagedAppPath;

@@ -87,3 +87,22 @@ test('stop during a document read does not send late PDF content to the model',a
  const f=fixture();let release;f.s.readPages=()=>new Promise(r=>{release=r;});await f.s.send({requestId:'reading-0001',question:'Read',snapshot:{...f.binding,included:true,allowDocumentRead:true}});
  f.rpc.emit('request',{id:80,method:'item/tool/call',params:{threadId:'owned-thread',turnId:'turn-1',callId:'read-delayed',tool:'xireader_read_pages',arguments:{pages:[1]}}});assert.ok(release);await f.s.stop();release({pages:[{page:1,text:'Must not be sent'}]});await Promise.all([...f.s.toolWork.values()]);await Promise.resolve();const response=f.calls.find(c=>c.id===80).result;assert.equal(response.success,false);assert.doesNotMatch(JSON.stringify(response),/Must not be sent/);
 });
+test('retryable error notifications do not fail or leave stale errors on a completed turn',async()=>{
+ const f=fixture();await f.send();
+ f.rpc.emit('notification',{method:'error',params:{threadId:'owned-thread',turnId:'turn-1',willRetry:true,error:{message:'transient stream reconnect'}}});
+ assert.equal(f.s.view().turns[0].status,'running');
+ assert.equal(f.s.view().turns[0].retrying,true);
+ assert.equal(f.s.view().turns[0].error,undefined);
+ f.rpc.emit('notification',{method:'item/agentMessage/delta',params:{threadId:'owned-thread',turnId:'turn-1',itemId:'a',delta:'Recovered answer'}});
+ assert.equal(f.s.view().turns[0].retrying,undefined);
+ f.rpc.emit('notification',{method:'turn/completed',params:{threadId:'owned-thread',turn:{id:'turn-1',status:'completed'}}});
+ assert.equal(f.s.view().turns[0].status,'completed');
+ assert.equal(f.s.view().turns[0].error,undefined);
+ assert.equal(f.s.view().turns[0].items[0].text,'Recovered answer');
+});
+test('non-retryable error notifications fail the turn and expose readable error detail',async()=>{
+ const f=fixture();await f.send();
+ f.rpc.emit('notification',{method:'error',params:{threadId:'owned-thread',turnId:'turn-1',willRetry:false,error:{message:'upstream quota exceeded'}}});
+ assert.equal(f.s.view().turns[0].status,'failed');
+ assert.match(f.s.view().turns[0].error,/upstream quota exceeded/);
+});

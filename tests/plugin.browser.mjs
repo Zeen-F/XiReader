@@ -70,29 +70,13 @@ export async function pluginWorkflow({ context, base }) {
     const box = await span.boundingBox();
     await page.mouse.move(box.x + 1, box.y + box.height / 2); await page.mouse.down();
     await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2, { steps: 8 }); await page.mouse.up();
-    await expect(page.getByRole('button', { name: '交给 Codex', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '问 Codex', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '交给 Codex', exact: true })).toHaveCount(0);
     const nativeQuote = await page.evaluate(() => window.getSelection()?.toString());
     await expect(page.locator('.selection-summary p')).toHaveText(nativeQuote);
     const quote = await page.locator('.selection-summary p').textContent();
     assert.ok(quote.includes('short introduction'));
     assert.equal((await getContext(reader.sessionId())).selection, null, 'Selecting text alone must remain private');
-    await page.getByRole('button', { name: '交给 Codex', exact: true }).click();
-    await page.keyboard.press('Shift');
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    await expect.poll(async () => (await getContext(reader.sessionId())).selection?.text).toBe(quote);
-    assert.equal((await getContext(reader.sessionId())).selection.kind, 'text');
-    await expect(page.locator('.codex-status')).toHaveAttribute('data-shared', 'true');
-    // Headless targets may remain visible together; drive the real lifecycle
-    // listener with a controlled visibility value, then restore the native getter.
-    await page.evaluate(() => {
-      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
-      document.dispatchEvent(new Event('visibilitychange'));
-    });
-    await expect(page.locator('.codex-status')).toHaveAttribute('data-shared', 'false');
-    await page.evaluate(() => { delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')); });
-    await expect.poll(async () => (await getContext(reader.sessionId())).selection).toBeNull();
-    await page.getByRole('button', { name: '交给 Codex', exact: true }).click();
-    await expect.poll(async () => (await getContext(reader.sessionId())).selection?.text).toBe(quote);
     await page.getByRole('button', { name: '下一页', exact: true }).click();
     await expect.poll(async () => (await getContext(reader.sessionId())).selection).toBeNull();
     await expect.poll(async () => (await getContext(reader.sessionId())).page).toBe(3);
@@ -105,21 +89,12 @@ export async function pluginWorkflow({ context, base }) {
     const paper = await second.page.locator('.pdf-paper').boundingBox();
     await second.page.mouse.move(paper.x + paper.width * .15, paper.y + paper.height * .18); await second.page.mouse.down();
     await second.page.mouse.move(paper.x + paper.width * .48, paper.y + paper.height * .36, { steps: 8 }); await second.page.mouse.up();
-    await expect(second.page.getByRole('button', { name: '交给 Codex', exact: true })).toBeVisible();
     assert.equal((await getContext(second.sessionId())).selection, null, 'Region preview must not be sent automatically');
-    await second.page.getByRole('button', { name: '交给 Codex', exact: true }).click();
-    await expect.poll(async () => (await getContext(second.sessionId())).selection?.kind).toBe('region');
-    const region = (await getContext(second.sessionId())).selection;
-    assert.equal(region.text, ''); assert.equal(region.rects.length, 1);
-    assert.match(region.preview, /^data:image\/png;base64,/);
-    const png = Buffer.from(region.preview.split(',')[1], 'base64');
-    assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
-    assert.ok(png.readUInt32BE(16) > 8 && png.readUInt32BE(20) > 8);
     await second.page.getByRole('button', { name: '取消选择', exact: true }).click();
     await expect.poll(async () => (await getContext(second.sessionId())).selection).toBeNull();
     await second.page.close();
     await expect.poll(async () => (await fetch(`${base}/api/reader-context?sessionId=${second.sessionId()}`)).status).toBe(404);
-    console.log('PASS: explicit text/PNG sharing, private selection default, page/selection cleanup and multiple-tab disambiguation');
+    console.log('PASS: private selection default, clean selection bar without redundant Codex actions, page/selection cleanup and multiple-tab disambiguation');
 
     const editor = page.getByRole('textbox', { name: '笔记', exact: true });
     await expect(editor).toHaveValue('');

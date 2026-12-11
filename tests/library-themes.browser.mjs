@@ -77,13 +77,13 @@ export async function libraryThemesWorkflow({ context, base }) {
 
     const colors = () => page.evaluate(() => ({ paper: getComputedStyle(document.querySelector('.pdf-paper')).backgroundColor, side: getComputedStyle(document.querySelector('.sidebar')).backgroundColor, notes: getComputedStyle(document.querySelector('.notes-field textarea')).backgroundColor, toolbar: getComputedStyle(document.querySelector('.reader-toolbar')).backgroundColor }));
     await expect(page.locator('.pdf-paper canvas')).toBeVisible();
-    await sidebar.getByRole('button', { name: '主题：暖砂', exact: true }).click();
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'sand'); const light = await colors();
-    await sidebar.getByRole('button', { name: '主题：夜读', exact: true }).click();
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'night'); const dark = await colors();
+    await sidebar.getByRole('button', { name: '主题：素纸', exact: true }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'paper'); const light = await colors();
+    await sidebar.getByRole('button', { name: '主题：墨夜', exact: true }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'ink'); const dark = await colors();
     assert.notEqual(dark.side, light.side); assert.notEqual(dark.notes, light.notes); assert.notEqual(dark.toolbar, light.toolbar);
     assert.equal(dark.paper, 'rgb(255, 255, 255)'); assert.equal(light.paper, dark.paper);
-    await page.reload(); await expect(page.locator('html')).toHaveAttribute('data-theme', 'night');
+    await page.reload(); await expect(page.locator('html')).toHaveAttribute('data-theme', 'ink');
     assert.equal((await json('/library')).theme, 'night');
 
     let releaseTheme, themeEntered;
@@ -92,25 +92,25 @@ export async function libraryThemesWorkflow({ context, base }) {
     const themeOrder = [];
     await page.route(`${base}/api/library/theme`, async route => {
       const id = route.request().postDataJSON().theme; themeOrder.push(id);
-      if (id === 'sand') { const response = await route.fetch(); themeEntered(); await release; await route.fulfill({ response }); }
+      if (id === 'paper') { const response = await route.fetch(); themeEntered(); await release; await route.fulfill({ response }); }
       else await route.continue();
     });
-    await sidebar.getByRole('button', { name: '主题：暖砂', exact: true }).click(); await held;
-    await sidebar.getByRole('button', { name: '主题：雾蓝', exact: true }).click();
-    assert.deepEqual(themeOrder, ['sand'], 'A second theme write waits for the first acknowledgement');
-    releaseTheme(); await expect(page.locator('html')).toHaveAttribute('data-theme', 'slate');
-    assert.deepEqual(themeOrder, ['sand', 'slate']); assert.equal((await json('/library')).theme, 'slate');
+    await sidebar.getByRole('button', { name: '主题：素纸', exact: true }).click(); await held;
+    await sidebar.getByRole('button', { name: '主题：墨夜', exact: true }).click();
+    assert.deepEqual(themeOrder, ['paper'], 'A second theme write waits for the first acknowledgement');
+    releaseTheme(); await expect.poll(() => themeOrder.length).toBe(2); await expect(page.locator('html')).toHaveAttribute('data-theme', 'ink');
+    assert.deepEqual(themeOrder, ['paper', 'ink']); assert.equal((await json('/library')).theme, 'night');
     await page.unroute(`${base}/api/library/theme`);
     await page.route(`${base}/api/library/theme`, route => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: '隔离测试保存失败' }) }));
-    await sidebar.getByRole('button', { name: '主题：森林', exact: true }).click();
+    await sidebar.getByRole('button', { name: '主题：素纸', exact: true }).click();
     await expect(sidebar.getByRole('alert')).toContainText('主题未保存');
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'slate');
-    assert.equal((await json('/library')).theme, 'slate'); await page.unroute(`${base}/api/library/theme`);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'ink');
+    assert.equal((await json('/library')).theme, 'night'); await page.unroute(`${base}/api/library/theme`);
     const remoteFolder = (await json('/folders', { name: `另一窗口-${key}` }, 'POST')).folder;
     await json(`/documents/${b.id}/folder`, { folderId: remoteFolder.id }, 'PATCH');
     await json('/library/theme', { theme: 'forest' }, 'PATCH');
     await sidebar.getByRole('button', { name: '刷新文献库', exact: true }).click();
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'forest');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'paper');
     await expect(sidebar.getByRole('button', { name: `文件夹：${remoteFolder.name}`, exact: true })).toContainText('1');
     await expect(sidebar.getByRole('combobox', { name: `移动文献：${b.title}`, exact: true })).toHaveValue(remoteFolder.id);
     await expect(notes).toHaveValue(note);
@@ -133,9 +133,9 @@ export async function libraryThemesWorkflow({ context, base }) {
     await expect(page.getByRole('button',{name:'展开文献栏',exact:true})).toBeVisible();
     await page.getByRole('button',{name:'展开文献栏',exact:true}).click();
     await expect(sidebar.getByRole('button', { name: '未分类', exact: true })).toBeVisible();
-    await expect(sidebar.getByRole('button', { name: '主题：夜读', exact: true })).toBeVisible();
+    await expect(sidebar.getByRole('button', { name: '主题：墨夜', exact: true })).toBeVisible();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
     assert.deepEqual(failures, []);
-    console.log('PASS: four persisted themes, unchanged PDF whites, ordered rapid writes, failure preservation, cross-client refresh and narrow layout');
+    console.log('PASS: V2 paper/ink persisted themes, legacy mapping, unchanged PDF whites, ordered rapid writes, failure preservation, cross-client refresh and narrow layout');
   } finally { await page.close(); }
 }

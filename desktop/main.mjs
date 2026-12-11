@@ -1,5 +1,4 @@
 import { fetch } from '../server/fetch.mjs';
-import { readAppearance } from './appearance.mjs';
 import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -10,17 +9,12 @@ import { getVaultConfig } from '../server/vault-config.mjs';
 
 const desktopDir = path.dirname(fileURLToPath(import.meta.url));
 const isMac = process.platform === 'darwin';
-const dailyShanlan = process.argv.includes('--shanlan-daily') || app.getVersion().includes('shanlan-daily');
-const desktopPreview = !dailyShanlan && (process.argv.includes('--shanlan-preview') || app.getVersion().includes('shanlan'));
-
-const previewProfile = desktopPreview && process.argv.find(arg => arg.startsWith('--preview-profile='))?.slice('--preview-profile='.length);
-const userData = path.resolve(previewProfile || process.env.PAPERDESK_DESKTOP_USER_DATA || path.join(app.getPath('appData'), desktopPreview ? 'Paperdesk-Shanlan-V2' : 'Paperdesk'));
-const shanlanAppearance = dailyShanlan || desktopPreview || readAppearance(userData);
-const readerUrl = baseUrl => shanlanAppearance ? `${baseUrl}/?visual=shanlan` : baseUrl;
+const userData = path.resolve(process.env.PAPERDESK_DESKTOP_USER_DATA || path.join(app.getPath('appData'), 'Paperdesk'));
+const readerUrl = baseUrl => baseUrl;
 const appName = isMac ? 'XiReader' : 'Paperdesk';
-app.setName(desktopPreview ? `${appName} Shanlan V2` : appName);
+app.setName(appName);
 app.setPath('userData', userData);
-if (process.platform === 'win32') app.setAppUserModelId(desktopPreview ? 'com.paperdesk.shanlan.preview' : 'com.paperdesk.desktop');
+if (process.platform === 'win32') app.setAppUserModelId('com.paperdesk.desktop');
 let runtime, window, ready = false, quitting = false, quitPending = false, switching = false, flushing;
 const pendingFlush = new Map();
 
@@ -165,14 +159,13 @@ function updateMenu() {
 
 function createWindow() {
   window = new BrowserWindow({
-    title: desktopPreview ? 'XiReader · 山岚 V2 预览' : dailyShanlan ? 'XiReader · 山岚 V2' : 'XiReader', width: 1440, height: 960, minWidth: 780, minHeight: 560, show: false,
-    backgroundColor: '#f5f1e8',
+    title: 'XiReader', width: 1440, height: 960, minWidth: 780, minHeight: 560, show: false,
+    backgroundColor: '#fbfbf9',
     webPreferences: {
       preload: path.join(desktopDir, 'preload.cjs'), contextIsolation: true,
       sandbox: true, nodeIntegration: false, webSecurity: true,
     },
   });
-  if (shanlanAppearance) window.on('page-title-updated', event => event.preventDefault());
   const canWriteClipboard = (contents, permission, origin) => permission === 'clipboard-sanitized-write'
     && contents === window.webContents && isReaderUrl(contents.getURL()) && isReaderUrl(origin);
   window.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) => {

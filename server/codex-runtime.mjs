@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, lstatSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { CodexRpc, readingThreadParams } from './codex-rpc.mjs';
 
@@ -17,7 +18,7 @@ export const READING_CLI_OVERRIDES = [
 export function codexCommand(environment=process.env){
  // Explicit user environment configuration is a path, never a shell fragment.
  if(environment.PAPERDESK_CODEX_CLI)return environment.PAPERDESK_CODEX_CLI;
- if(process.platform==='darwin')for(const candidate of ['/opt/homebrew/bin/codex','/usr/local/bin/codex'])if(existsSync(candidate))return candidate;
+ if(process.platform==='darwin')for(const candidate of ['/opt/homebrew/bin/codex','/usr/local/bin/codex',path.join(os.homedir(),'.local','bin','codex'),'/Applications/Codex.app/Contents/Resources/codex'])if(existsSync(candidate))return candidate;
  return process.platform==='win32'?'codex.exe':'codex';
 }
 const args=overrides=>['app-server','--listen','stdio://',...overrides.flatMap(value=>['-c',value])];

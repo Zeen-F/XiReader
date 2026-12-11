@@ -6,9 +6,9 @@
 
 XiReader 原名纸间 Paperdesk。macOS 应用名为 `XiReader.app`，Windows 入口为 `Paperdesk.exe`。已有文献库、插件标识和 `PAPERDESK_*` 配置继续沿用。
 
-## 1.2.0-beta.8 预览版
+## 1.2.0-beta.9 预览版
 
-本版改善 Google Drive 桌面同步目录中 Obsidian 知识库的笔记和批注保存。桌面翻译沿用系统代理，DeepL 支持自定义请求地址。使用 Google Drive 的测试者可按 [写入验证步骤](docs/history/1.2.0-beta.8.md#验证-google-drive-写入) 核对本地读回和云端同步。
+新版更新阅读工作区与 PDF 选文，并在 AI 侧栏加入 Codex CLI 和 Antigravity CLI 切换。两种引擎各自保留会话线程，使用者可在发送前查看引用来源。详见 [本版变更记录](docs/history/1.2.0-beta.9.md)。
 
 ## 统一 Codex 阅读会话
 
@@ -32,13 +32,13 @@ XiReader 原名纸间 Paperdesk。macOS 应用名为 `XiReader.app`，Windows �
 
 ## 下载、启动与升级
 
-**1.2.0-beta.8** 提供以下安装包，无需编译源码。[下载版本与校验值](https://github.com/Zeen-F/XiReader/releases/tag/v1.2.0-beta.8) 以 Release 页面实际提供的文件为准。
+**1.2.0-beta.9** 提供以下安装包，无需编译源码。[下载版本与校验值](https://github.com/Zeen-F/XiReader/releases/tag/v1.2.0-beta.9) 以 Release 页面实际提供的文件为准。
 
 | 入口 | 使用方法 |
 | --- | --- |
-| [Windows x64 ZIP](https://github.com/Zeen-F/XiReader/releases/download/v1.2.0-beta.8/Paperdesk-1.2.0-beta.8-win-x64.zip) | 完整解压到固定应用目录并打开 `Paperdesk.exe`。桌面包已包含运行环境。 |
-| [macOS ARM64 DMG](https://github.com/Zeen-F/XiReader/releases/download/v1.2.0-beta.8/Paperdesk-1.2.0-beta.8-mac-arm64.dmg) | 将 `XiReader.app` 拖入「应用程序」。桌面包已包含运行环境。预览包尚未经过 Apple 签名或公证。 |
-| [本机浏览器 ZIP](https://github.com/Zeen-F/XiReader/releases/download/v1.2.0-beta.8/Paperdesk-1.2.0-beta.8-browser.zip) | 安装 Node.js 24+，在解压目录运行 `npm ci --omit=dev` 和 `npm start`，然后打开 `http://127.0.0.1:4317`。PowerShell 使用 `npm.cmd`。 |
+| [Windows x64 ZIP](https://github.com/Zeen-F/XiReader/releases/download/v1.2.0-beta.9/Paperdesk-1.2.0-beta.9-win-x64.zip) | 完整解压到固定应用目录并打开 `Paperdesk.exe`。桌面包已包含运行环境。 |
+| [macOS ARM64 DMG](https://github.com/Zeen-F/XiReader/releases/download/v1.2.0-beta.9/Paperdesk-1.2.0-beta.9-mac-arm64.dmg) | 将 `XiReader.app` 拖入「应用程序」。桌面包已包含运行环境。预览包尚未经过 Apple 签名或公证。 |
+| [本机浏览器 ZIP](https://github.com/Zeen-F/XiReader/releases/download/v1.2.0-beta.9/Paperdesk-1.2.0-beta.9-browser.zip) | 安装 Node.js 24+，在解压目录运行 `npm ci --omit=dev` 和 `npm start`，然后打开 `http://127.0.0.1:4317`。PowerShell 使用 `npm.cmd`。 |
 
 发布页另有 macOS ARM64 应用 ZIP。Windows 包未签名，macOS 包未签名／公证；首次启动按系统提示核对来源。Windows、macOS 和浏览器包的校验清单分别为 `SHA256SUMS-win`、`SHA256SUMS`、`SHA256SUMS-browser`。当前未提供 Intel Mac、Windows ARM64、Linux 或移动端安装包。
 
@@ -59,17 +59,19 @@ XiReader 原名纸间 Paperdesk。macOS 应用名为 `XiReader.app`，Windows �
 | 专注与返回 | 临时收起阅读侧栏并保留笔记编辑区和草稿；来源定位后可返回原页及窗口内阅读位置。 |
 | 弹层与窄窗 | 显示设置和翻译卡支持键盘焦点、Esc 关闭及窄窗口布局。 |
 
-左右侧栏可以调宽或折叠。折叠后保留已打开的编辑器及草稿。详细操作见 [阅读布局与来源定位](docs/reader-display.md)。森林、暖砂、雾蓝、夜读四套皮肤不会改变 PDF 原始颜色。
+左右侧栏可以调宽或折叠。折叠后保留已打开的编辑器及草稿。详细操作见 [阅读布局与来源定位](docs/reader-display.md)。日间「素纸」与夜间「墨夜」双主题不会改变 PDF 原始颜色。
 
-## 山岚 V2 外观
+## XiReader V2 界面与效率交互
 
-本版提供山岚书桌、紧凑书架、仅按标题的快速定位，以及晨间／月下场景。快速定位支持 ↑↓、Enter、Esc，关闭后焦点返回入口；文献栏边界可以拖动，也可用左右方向键调宽、Home／End 调到边界、双击恢复默认。密度与场景仅在本次页面内生效，不改写已保存的四套主题。
+本版与「知识工作台 V2」统一为同一套科研视觉与交互语言，移除旧版四套皮肤和山岚预览补丁：
 
-- 浏览器：在当前本机服务地址后加 `/?visual=shanlan`。去掉该参数即回到原外观。
-- 源码桌面：构建后运行 `npx.cmd electron . --shanlan-daily`；已有完整桌面包可运行 `Paperdesk.exe --shanlan-daily`。此模式沿用原配置及文献库，使用前正常退出已有窗口。
-- 隔离预览：使用 `--shanlan-preview`，可附加 `--preview-profile=完整目录路径` 指定独立配置目录；默认使用单独的预览配置。预览不会迁移日常文献库，测试时只导入合成资料。
-
-新外观自 beta.5 提供；自 beta.6 起，普通桌面入口读取当前配置目录的 `appearance.json`（`{"visual":"shanlan"}`），不更换配置目录或资料库。未设置时保留原外观。`npm.cmd run check` 包含合成资料的山岚界面回归；浏览器测试不代表真实模型、Codex 宿主或各平台安装器均已验收。
+- **日间「素纸」/ 夜间「墨夜」双主题**：高信噪比护眼配色，旧库主题自动兼容映射，左下角一键切换无灰闪，**PDF 纸面严格保持原始色彩**。
+- **三层紧凑左栏与单行 44 px 顶栏**：收紧头部与工具栏层级，把更多屏占比留给 PDF 画布、Obsidian 文件夹树与右侧工作区；文献行展示当前页阅读进度微条。
+- **全局 `⌘K` 速查与命令面板**：任意位置按 `Ctrl/Cmd+K` 快速跳转文献库 PDF、当前 PDF 章节目录、个人书签、批注及常用命令（切换主题、专注阅读、导出 Markdown 等）。
+- **悬浮选区一键高亮与带页码引文复制**：选中文字浮出三色快点（点一下直接高亮，无需每次弹大框）、一键复制带 `（文献名，PDF 第 N 页）` 的规范引文；已有批注卡片与 Codex 已完成回答也支持直接「发送到知识库」。
+- **Codex 回答支持 Markdown + KaTeX 公式渲染**：行内与块级公式清晰排版，适配模拟 IC 与工程论文推导讨论；批注面板支持按「全部 / 仅本页 / 区域图」与颜色快速筛选。
+- **高频阅读快捷键**：`⌘+`/`⌘-`/`⌘0` 缩放、`R` 开关区域框选、`B` 打开/收起书签、`[`/`]` 返回/前进阅读历史。
+- **构建与工作区瘦身**：仅打包前端精简 `.woff2` 字体，剔除桌面包内冗余构建依赖与 `.map`，并提供 `npm run clean:artifacts` 清理临时打包与验证产物。
 
 ## 划词与手动选段翻译
 

@@ -16,10 +16,10 @@ export async function queryReadingCapabilities(rpc){
  if(!models.length)throw new Error('Codex 没有可用模型，请核对当前账户与 CLI。');
  return{state:'ready',message:'CLI 已连接，已有认证与模型列表可用；实际模型请求仍可能受到额度或网络限制。',models};
 }
-export function validateModelSelection(selection,capabilities){
+export function validateModelSelection(selection,capabilities,engineLabel='Codex'){
  if(!selection||typeof selection!=='object'||Array.isArray(selection)||Object.keys(selection).some(k=>!['model','effort'].includes(k)))throw new Error('模型选择格式无效。');
- if(capabilities.state!=='ready')throw new Error(capabilities.message||'请先连接 Codex。');
- const model=capabilities.models.find(m=>m.id===selection.model);if(!model)throw new Error('所选模型不在当前 Codex 能力列表中，请重新检查。');
+ if(capabilities.state!=='ready')throw new Error(capabilities.message||`请先连接 ${engineLabel}。`);
+ const model=capabilities.models.find(m=>m.id===selection.model);if(!model)throw new Error(`所选模型不在当前 ${engineLabel} 能力列表中，请重新检查。`);
  if(selection.effort!==null&&selection.effort!==undefined&&!model.efforts.includes(selection.effort))throw new Error('该模型不支持所选推理强度，请重新选择。');
  return{model:model.id,effort:selection.effort??model.defaultEffort??null};
 }

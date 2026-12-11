@@ -52,8 +52,19 @@ XiReader 的“Codex”页可直接调用本机已有 Codex CLI，流式显示�
 
 重新打开窗口可恢复本地消息与草稿；进程中断的轮次标记待核对，恢复只使用已保存的本应用线程 ID 和公开 thread/read、thread/resume。未确认的发送无法按顺序猜测为某轮成功，必须保留不确定状态。存储失败时中断回答并保留错误，不覆盖外部修改。
 
+## 多 CLI 引擎支持（Codex + Antigravity）
+
+右侧“AI”标签页支持在同一文献会话内切换本机多个 CLI 引擎（当前支持 `codex-cli` 与 Antigravity `agy`），各引擎配置与会话边界如下：
+
+- **引擎发现与路径**：`Codex` 优先检查常见路径或 `PAPERDESK_CODEX_CLI`；`Antigravity` 自动查找 `PATH`、`~/.gemini/bin`、`~/.local/bin` 等目录下的 `agy` 可执行文件，或通过 `PAPERDESK_AGY_CLI` 指定完整路径（不接受 shell 命令片段）。
+- **独立会话线程与跨引擎摘录**：同一篇文献的对话记录中，每个引擎各自维护隔离的原生会话标识（`session.threadIds['codex-cli']` 与 `session.threadIds['antigravity-cli']`），不会把一个 CLI 的线程 ID 传给另一个 CLI。在会话中途切换引擎时，仅把自该引擎上次回答之后的已完成问答以有界“前序对话摘录”形式随本轮上下文附带，保持上下文连贯。
+- **能力与只读边界**：`Antigravity` 通过 `agy --output-format stream-json --disable-slash-commands --sandbox` 在独立空工作目录中流式执行，只接收当前轮次的有界 PDF 快照与问题，不开放整库、笔记文件或写入权限；目前只有 `Codex` 支持按需调用 `xireader_read_pages` 翻页补读，切换为 `Antigravity` 时“允许补读”保持禁用。
+- **验证入口**：`tests/antigravity-cli.test.mjs` 与 `node scripts/test-multi-cli.mjs` 分别使用模拟模型和模拟 `agy` 可执行文件验证能力解析、跨引擎切换、流式输出、停止及窄窗布局。
+
 ## 模块和验证
 
+- `shared/cli-engines.mjs`：统一注册可选 CLI 引擎及能力元数据。
+- `server/antigravity-cli.mjs`：本机 `agy` 发现、模型列表解析、只读提示词构造及 `stream-json` 流式执行与停止。
 - `server/codex-rpc.mjs` / `codex-runtime.mjs`：有界 stdio RPC、隔离和运行时核验。
 - `server/codex-reading-context.mjs` / `codex-input.mjs`：验证、冻结、有界不可信输入。
 - `server/codex-session.mjs` / `codex-store.mjs` / `codex-api.mjs`：流式生命周期、停止竞态、持久化与本机 API。

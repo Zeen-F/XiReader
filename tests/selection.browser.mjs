@@ -249,6 +249,22 @@ test('intrinsic 90-degree rotation keeps the selected range geometry aligned', a
   assert(result.rects.some(r => Math.abs(paper.left + r.x * paper.width - expected.left) < 1 && Math.abs(paper.top + r.y * paper.height - expected.top) < 1 && Math.abs(r.width * paper.width - expected.width) < 1 && Math.abs(r.height * paper.height - expected.height) < 1), 'Rotated highlight does not follow the actual selected range');
 });
 
+test('two-column IEEE page with centered caption, tight gutter and footer keeps left-column drag isolated', async () => {
+  const f = await fixture([
+    { key: 'fig', text: 'Fig. 2. High-frequency differential half equivalent circuit across both columns.', x: 70, y: 20, fontSize: 12 },
+    { key: 'r1', text: 'The frequency response of the op amp', x: 318, y: 55, fontSize: 12 },
+    { key: 'l1', text: 'II. THEORETICAL ANALYSIS OF AMP', x: 25, y: 55, fontSize: 12 },
+    { key: 'r2', text: 'high-frequency differential circuit', x: 318, y: 76, fontSize: 12 },
+    { key: 'l2', text: 'This section analyzes frequency', x: 25, y: 76, fontSize: 12 },
+    { key: 'r3', text: 'capacitances at nodes A, B, and C', x: 318, y: 97, fontSize: 12 },
+    { key: 'l3', text: 'ential folded-cascode amplifier.', x: 25, y: 97, fontSize: 12 },
+    { key: 'footer', text: '0018-9200/89/1200-1737$01.00 ©1989 IEEE All rights reserved.', x: 65, y: 140, fontSize: 11 },
+  ], { width: 620, height: 220 });
+  const text = words(quote(select(f, 'l1', 0, 'l3')));
+  equal(text, 'II. THEORETICAL ANALYSIS OF AMP This section analyzes frequency ential folded-cascode amplifier.', 'Left-column drag must not include right-column text');
+  assert(!text.includes('frequency response') && !text.includes('capacitances'), 'Right-column text leaked into left-column selection');
+});
+
 button.addEventListener('click', async () => {
   button.disabled = true;
   status.textContent = 'Running…';

@@ -168,11 +168,13 @@ async function regionModal() {
   await page.getByRole('combobox', { name: '翻页方式', exact: true }).selectOption('paged');
   await page.getByRole('combobox', { name: '页面布局', exact: true }).selectOption('1');
   await closeReaderDisplay(page);
-  await page.getByRole('combobox', { name: '阅读缩放', exact: true }).selectOption('fit');
+  await page.getByRole('combobox', { name: '阅读缩放', exact: true }).selectOption('page');
   await expect(page.locator('.pdf-paper canvas')).toBeVisible();
   const toggle = page.getByRole('button', { name: '区域批注', exact: true });
   if (await toggle.getAttribute('aria-pressed') !== 'true') await toggle.click();
-  const bounds = await page.locator('.pdf-paper').boundingBox();
+  const layer = page.getByLabel('拖动框选批注区域', { exact: true });
+  await layer.hover();
+  const bounds = await layer.boundingBox();
   assert.ok(bounds);
   // Start outside the existing region annotation, whose overlay deliberately
   // owns its pointer events. This must create a new region, not click that card.

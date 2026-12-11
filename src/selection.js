@@ -67,6 +67,109 @@ function lineGroups(items) {
   return lines.map(line => line.items.sort((a, b) => a.x - b.x || a.sourceIndex - b.sourceIndex));
 }
 
+function mergeVerticalBands(lines, height) {
+  const bands = [];
+  for (const line of lines) {
+    const box = boundsOf(line);
+    const last = bands.at(-1);
+    if (last && box.y <= last.box.y + last.box.height + height * 1.1) {
+      last.items.push(...line);
+      last.box = boundsOf(last.items);
+    } else {
+      bands.push({ items: [...line], box });
+    }
+  }
+  return bands;
+}
+
+function isTrueSpanningItem(item, splitX, pageWidth) {
+  const leftReach = splitX - item.x;
+  const rightReach = item.x + item.width - splitX;
+  const minReach = pageWidth * 0.08;
+  return leftReach >= minReach && rightReach >= minReach;
+}
+
+function perRowColumnGaps(leftLines, rightLines) {
+  const gaps = [];
+  const leftBoxes = leftLines.map(line => boundsOf(line));
+  const rightBoxes = rightLines.map(line => boundsOf(line));
+  for (const lb of leftBoxes) {
+    for (const rb of rightBoxes) {
+      const overlap = Math.min(lb.y + lb.height, rb.y + rb.height) - Math.max(lb.y, rb.y);
+      if (overlap >= Math.min(lb.height, rb.height) * 0.35) {
+        const gap = rb.x - (lb.x + lb.width);
+        if (gap >= 0) gaps.push(gap);
+      }
+    }
+  }
+  return gaps;
+}
+
+function findColumnSplitWithSpanning(items, box, height) {
+  if (items.length < 6 || box.width <= 0) return null;
+  const minX = box.x + box.width * 0.32;
+  const maxX = box.x + box.width * 0.68;
+  const centerX = box.x + box.width * 0.5;
+  const candidates = new Set();
+  for (const item of items) {
+    const right = item.x + item.width;
+    if (right >= minX && right <= maxX) candidates.add(right + 0.01);
+    if (item.x >= minX && item.x <= maxX) candidates.add(item.x - 0.01);
+    const mid = item.x + item.width / 2;
+    if (mid >= minX && mid <= maxX) candidates.add(mid);
+  }
+  if (!candidates.size) return null;
+
+  let best = null;
+  for (const cutX of candidates) {
+    const left = [];
+    const right = [];
+    const crossing = [];
+    for (const item of items) {
+      const itemRight = item.x + item.width;
+      if (itemRight <= cutX) left.push(item);
+      else if (item.x >= cutX) right.push(item);
+      else crossing.push(item);
+    }
+    if (left.length < 3 || right.length < 3) continue;
+    const maxCrossingItems = Math.max(4, Math.floor(items.length * 0.22));
+    if (crossing.length > maxCrossingItems) continue;
+
+    const a = boundsOf(left);
+    const b = boundsOf(right);
+    const globalGutter = b.x - (a.x + a.width);
+    if (globalGutter < 0) continue;
+    if (a.width < box.width * 0.16 || b.width < box.width * 0.16) continue;
+
+    const overlap = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+    if (a.height <= height * 1.5 || b.height <= height * 1.5) continue;
+    if (overlap < Math.min(a.height, b.height) * 0.45) continue;
+
+    const leftLines = lineGroups(left);
+    const rightLines = lineGroups(right);
+    if (leftLines.length < 2 || rightLines.length < 2) continue;
+
+    const rowGaps = perRowColumnGaps(leftLines, rightLines);
+    const effectiveGutter = rowGaps.length >= 2 ? median(rowGaps) : globalGutter;
+    const minGutter = Math.max(height * 0.38, box.width * 0.008);
+    if (effectiveGutter < minGutter) continue;
+    if (effectiveGutter < Math.max(height * 1.1, box.width * 0.02) && (leftLines.length < 3 || rightLines.length < 3)) continue;
+
+    const splitX = (a.x + a.width + b.x) / 2;
+    const trueSpanning = crossing.filter(item => isTrueSpanningItem(item, splitX, box.width));
+    const skewedSingleCol = crossing.length - trueSpanning.length;
+    const trueSpanningLines = trueSpanning.length ? lineGroups(trueSpanning) : [];
+    if (trueSpanningLines.length > Math.max(3, Math.floor((leftLines.length + rightLines.length) * 0.25))) continue;
+
+    const centerPenalty = Math.abs(splitX - centerX) / box.width;
+    const score = trueSpanningLines.length * 1000 + skewedSingleCol * 40 - effectiveGutter * 2 + centerPenalty * 20;
+    if (!best || score < best.score) {
+      best = { splitX, left, right, crossing, trueSpanning, score };
+    }
+  }
+  return best;
+}
+
 function readingBlocks(items, depth = 0) {
   if (items.length < 2 || depth >= 32) return lineGroups(items);
   const box = boundsOf(items);
@@ -85,6 +188,64 @@ function readingBlocks(items, depth = 0) {
   if (vertical) {
     const [left, right] = splitAt(items, 'x', vertical.at);
     return [...readingBlocks(left, depth + 1), ...readingBlocks(right, depth + 1)];
+  }
+  // IEEE/academic OCR pages often have tight gutters (<2.5%), scan skew where a
+  // single-column line leans slightly past splitX, or centered figure captions /
+  // footers that bridge both columns. Peel only true full-width spanning bands
+  // and keep each left/right column strictly contiguous.
+  const spanned = findColumnSplitWithSpanning(items, box, height);
+  if (spanned) {
+    if (!spanned.crossing.length) {
+      return [...readingBlocks(spanned.left, depth + 1), ...readingBlocks(spanned.right, depth + 1)];
+    }
+    const columnar = [...spanned.left, ...spanned.right];
+    const spanning = [];
+    for (const item of spanned.crossing) {
+      if (isTrueSpanningItem(item, spanned.splitX, box.width)) {
+        spanning.push(item);
+      } else {
+        columnar.push(item);
+      }
+    }
+    if (!spanning.length) {
+      const left = columnar.filter(item => item.x + item.width / 2 < spanned.splitX);
+      const right = columnar.filter(item => item.x + item.width / 2 >= spanned.splitX);
+      if (left.length && right.length) {
+        return [...readingBlocks(left, depth + 1), ...readingBlocks(right, depth + 1)];
+      }
+    }
+    const bands = mergeVerticalBands(lineGroups(spanning), height);
+    const output = [];
+    let lowerY = -Infinity;
+    const emitColumnarSlice = slice => {
+      if (!slice.length) return;
+      const sliceLeft = slice.filter(item => item.x + item.width / 2 < spanned.splitX);
+      const sliceRight = slice.filter(item => item.x + item.width / 2 >= spanned.splitX);
+      if (sliceLeft.length && sliceRight.length) {
+        output.push(...readingBlocks(sliceLeft, depth + 1), ...readingBlocks(sliceRight, depth + 1));
+      } else {
+        output.push(...readingBlocks(slice, depth + 1));
+      }
+    };
+    for (const band of bands) {
+      const bandTop = band.box.y;
+      const bandBottom = band.box.y + band.box.height;
+      const above = columnar.filter(item => {
+        const cy = item.y + item.height / 2;
+        return cy >= lowerY && cy < bandTop;
+      });
+      emitColumnarSlice(above);
+      const overlapping = columnar.filter(item => {
+        const cy = item.y + item.height / 2;
+        return cy >= bandTop && cy <= bandBottom;
+      });
+      output.push(...lineGroups(band.items));
+      emitColumnarSlice(overlapping);
+      lowerY = bandBottom + 0.0001;
+    }
+    const below = columnar.filter(item => item.y + item.height / 2 >= lowerY);
+    emitColumnarSlice(below);
+    return output;
   }
   // Spanning headings/footers hide column gutters in a whole-page projection.
   // First isolate sections at an actual horizontal whitespace gap, then retry.
