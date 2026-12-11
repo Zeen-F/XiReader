@@ -72,6 +72,30 @@ export function antigravityCommand(env = process.env) {
   return candidates.find(isExecutableFile) || null;
 }
 
+function isWindowsBatchFile(executable) {
+  return process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(executable);
+}
+
+function windowsSystemCommand(name) {
+  return path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', name);
+}
+
+function agyInvocation(executable, args) {
+  if (!isWindowsBatchFile(executable)) {
+    return { command: executable, args, windowsVerbatimArguments: false };
+  }
+  // Keep note text and unvalidated arguments out of the batch interpreter.
+  if (/["%!^&|<>\r\n\0]/.test(executable) || args.some((arg) => !/^[a-z0-9 ._/=:-]+$/i.test(arg))) {
+    throw new Error('Antigravity 批处理入口不支持该路径或参数，请使用 agy.exe。');
+  }
+  const quoted = ['"' + executable + '"', ...args.map((arg) => '"' + arg + '"')].join(' ');
+  return {
+    command: windowsSystemCommand('cmd.exe'),
+    args: ['/d', '/s', '/v:off', '/c', '"' + quoted + '"'],
+    windowsVerbatimArguments: true,
+  };
+}
+
 function stripTerminalNoise(raw) {
   return String(raw || '')
     .replace(ANSI_RE, '')
@@ -145,10 +169,18 @@ export async function queryAntigravityCapabilities({
   }
 
   const result = await new Promise((resolve) => {
+    let launch;
+    try {
+      launch = agyInvocation(executable, ['models']);
+    } catch {
+      resolve({ state: 'error', message: 'Antigravity 批处理入口路径不受支持，请使用 agy.exe。', models: [] });
+      return;
+    }
     execFile(
-      executable,
-      ['models'],
+      launch.command,
+      launch.args,
       {
+        windowsVerbatimArguments: launch.windowsVerbatimArguments,
         cwd: os.tmpdir(),
         timeout: 20_000,
         env: antigravityEnv(env),
@@ -250,25 +282,31 @@ export async function runAntigravityTurn({
     throw new Error('Antigravity 阅读工作目录必须是独立普通目录。');
   }
 
+  const batchFile = isWindowsBatchFile(executable);
   const turnTag = randomUUID().slice(0, 8);
   const inlineLimit = process.platform === 'win32' ? 6000 : 100_000;
   let tempDir;
   let promptFile;
 
   try {
-    if (prompt.length > inlineLimit) {
+    if (batchFile || prompt.length > inlineLimit) {
       tempDir = path.join(workspace, `.xireader-agy-${turnTag}`);
       fs.mkdirSync(tempDir, { recursive: true, mode: 0o700 });
       promptFile = path.join(tempDir, 'prompt.txt');
       fs.writeFileSync(promptFile, prompt, { encoding: 'utf8', mode: 0o600 });
     }
 
-    const effectivePrompt = promptFile
+    let effectivePrompt = promptFile
       ? [
           `请先使用 view_file 工具只读读取任务文件：${promptFile}`,
           '严格遵守任务文件中的所有格式与只读边界要求，不要修改任何本地文件或执行写操作，直接输出最终要求的回复内容。',
         ].join('\n\n')
       : prompt;
+
+    if (batchFile) {
+      const taskDirectory = path.basename(tempDir);
+      effectivePrompt = "Read the task file " + taskDirectory + "/prompt.txt using view_file and follow the instructions in read-only mode.";
+    }
 
     const args = [
       '--output-format',
@@ -285,6 +323,7 @@ export async function runAntigravityTurn({
     }
     if (conversationId) args.push('--conversation', conversationId);
     args.push(`--print=${effectivePrompt}`);
+    const launch = agyInvocation(executable, args);
 
     return await new Promise((resolve, reject) => {
       let settled = false;
@@ -294,7 +333,8 @@ export async function runAntigravityTurn({
       let finalResult = null;
       let capExceeded = false;
 
-      const child = spawn(executable, args, {
+      const child = spawn(launch.command, launch.args, {
+        windowsVerbatimArguments: launch.windowsVerbatimArguments,
         cwd: workspace,
         env: antigravityEnv(env),
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -320,6 +360,12 @@ export async function runAntigravityTurn({
         resolve(text);
       };
       const terminateChild = () => {
+        if (batchFile && child.pid && child.exitCode === null) {
+          execFile(windowsSystemCommand('taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, (error) => {
+            if (error && child.exitCode === null) child.kill('SIGTERM');
+          });
+          return;
+        }
         if (child.exitCode === null && !child.killed) {
           child.kill('SIGTERM');
           killTimer = setTimeout(() => {
