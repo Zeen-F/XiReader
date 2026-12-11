@@ -4,7 +4,7 @@ import { BookOpen, Bookmark, Command, Download, FileText, Highlighter, Languages
 function flattenToc(items, out = []) {
   for (const item of items || []) {
     if (item?.title) out.push({ title: item.title, page: item.page });
-    if (Array.isArray(item?.items) && item.items.length) flattenToc(item.items, out);
+    if (Array.isArray(item?.children) && item.children.length) flattenToc(item.children, out);
   }
   return out;
 }

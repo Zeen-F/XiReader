@@ -35,7 +35,7 @@ export default function App() {
   const notebook=useReadingPaneResize({name:'notes',side:'right',min:280,max:440,fallback:348});
   const [activeAuxiliary,setActiveAuxiliary]=useState('notes');
   const [chatAnnotation,setChatAnnotation]=useState(null),[chatTarget,setChatTarget]=useState(null);
-  const readingSnapshotRef=useRef(null),chatStateRef=useRef({});
+  const readingSnapshotRef=useRef(null),regionPreviewRef=useRef(null),chatStateRef=useRef({});
   const chatStateChanged=useCallback(state=>{chatStateRef.current=state;},[]);
   const assertDiscussionSafe=()=>{if(chatStateRef.current.busy||(chatStateRef.current.dirty&&chatStateRef.current.storageError))throw new Error('Codex 输入正在发送或无法暂存，请先核对后再切换。');};
   const [documents,setDocuments]=useState([]),[current,setCurrent]=useState(null),[annotations,setAnnotations]=useState([]),[page,setPage]=useState(1);
@@ -66,6 +66,7 @@ export default function App() {
   const [loading,setLoading]=useState(true),[opening,setOpening]=useState(false),[importing,setImporting]=useState(false),[toast,setToast]=useState(null),[dragging,setDragging]=useState(false),[exporting,setExporting]=useState(false);
   const [desktopSwitching,setDesktopSwitching]=useState(false);
   const [knowledgeDraft,setKnowledgeDraft]=useState(null);
+  const regionExportSequence=useRef(0);
   const [commandOpen,setCommandOpen]=useState(false);
   const [themeState,setThemeState]=useState('paper');
   const themeToggleRef=useRef(null);
@@ -259,14 +260,18 @@ export default function App() {
     window.addEventListener('keydown',handler);return()=>window.removeEventListener('keydown',handler);
   },[]);
   useEffect(()=>{
-    if(!commandOpen||!current?.id||paletteMeta.documentId===current.id)return;
-    let alive=true;
-    Promise.all([
-      api(`/documents/${encodeURIComponent(current.id)}/toc`).then(r=>r.items||[]).catch(()=>[]),
-      api(`/documents/${encodeURIComponent(current.id)}/bookmarks`).then(r=>r.bookmarks||[]).catch(()=>[]),
-    ]).then(([toc,bookmarks])=>{if(alive)setPaletteMeta({documentId:current.id,toc,bookmarks});});
-    return()=>{alive=false;};
-  },[commandOpen,current?.id,paletteMeta.documentId]);
+    if(!commandOpen||!current?.id)return;
+    const documentId=current.id,controller=new AbortController();
+    const options={signal:controller.signal},base='/documents/'+encodeURIComponent(documentId);
+    setPaletteMeta({documentId:null,toc:[],bookmarks:[]});
+    void Promise.all([
+      api(base+'/toc',options).then(data=>data.entries||[]).catch(()=>[]),
+      api(base+'/bookmarks',options).then(data=>data.bookmarks||[]).catch(()=>[]),
+    ]).then(([toc,bookmarks])=>{
+      if(!controller.signal.aborted)setPaletteMeta({documentId,toc,bookmarks});
+    });
+    return()=>controller.abort();
+  },[commandOpen,current?.id,libraryId]);
   const focusLibrarySearch=()=>{setReadingFocus(false);setTocOpen(false);setActiveAuxiliary('library');if(window.document.getElementById('library-panel')?.classList.contains('collapsed')){librarySearchPending.current=true;setShowLibrary(true);}else window.document.getElementById('library-search')?.focus();};
   useEffect(()=>{try{localStorage.setItem('paperdesk-library-collapsed',String(!showLibrary));}catch{}if(showLibrary&&!readingFocus&&librarySearchPending.current){librarySearchPending.current=false;window.document.getElementById('library-search')?.focus();}},[showLibrary,readingFocus,activeAuxiliary]);
   const visiblePanels=workspacePanels({library:showLibrary,notes:Boolean(current)&&showNotes,navigation:Boolean(current)&&tocOpen},{focused:readingFocus,width:viewportWidth,active:activeAuxiliary});
@@ -347,19 +352,13 @@ export default function App() {
     rememberNavigation({documentId:current.id,page:draft.selection.page,pdfSha256:current.pdfSha256,find:''});setSourceFocus(null);setFocused(null);setFind('');commitPage(draft.selection.page);setSelection({...draft.selection,restored:true});newDraftRef.current=draft;setComment(draft.comment);setColor(draft.color);setModal(true);
   };
   const quickHighlight=async(targetSelection,chosenColor)=>{
-    if(annotationBusy||!targetSelection||!current||targetSelection.documentId!==current.id)return;
+    if(annotationBusy||!targetSelection||!current||targetSelection.documentId!==current.id||!bookmarkNavigationAllowed())return;
     if(targetSelection.rects.length>200){notify('选中的内容过长，请分段添加高亮。');return;}
-    setAnnotationBusy(true);
     try{
-      const body={page:targetSelection.page,kind:targetSelection.kind,quote:targetSelection.quote||'',rects:targetSelection.rects,comment:'',color:chosenColor,requestId:crypto.randomUUID()};
-      const data=await trackAnnotation(api(`/documents/${current.id}/annotations`,{method:'POST',body:JSON.stringify(body)}));
-      if(currentIdRef.current!==current.id)return;
-      setAnnotations(as=>[...as.filter(a=>a.id!==data.annotation.id),data.annotation]);
-      setSelection(null);setFocused(data.annotation.id);window.getSelection()?.removeAllRanges();
-      const colorNames={yellow:'黄色',green:'绿色',pink:'粉色'};
-      notify(`已添加${colorNames[chosenColor]||''}高亮。`,'success');
-    }catch(err){notify(`快速高亮未保存：${err.message}`);}
-    finally{setAnnotationBusy(false);}
+      const draft=drafts.newDraft(targetSelection);
+      if(draft.attempt||draft.comment){beginAnnotation(targetSelection);return;}
+      await saveNewAnnotation(draft,'',chosenColor,true);
+    }catch(error){notify(error.message);}
   };
   const copyCitation=async item=>{
     if(!current||!item)return;
@@ -369,9 +368,19 @@ export default function App() {
     try{await navigator.clipboard.writeText(text);notify('已复制带页码引文。','success');}
     catch{notify('无法写入剪贴板，请检查系统权限。');}
   };
-  const sendAnnotationToKnowledge=annotation=>{
+  const sendAnnotationToKnowledge=async annotation=>{
     if(!vaultMode||!current||!annotation)return;
-    setKnowledgeDraft({documentId:current.id,page:annotation.page,rects:annotation.rects,quote:annotation.quote||'',initialComment:annotation.comment||''});
+    const documentId=current.id,sequence=++regionExportSequence.current;
+    try{
+      let preview;
+      if(annotation.kind==='region'){
+        const render=regionPreviewRef.current;
+        if(!render)throw new Error('PDF 尚未加载，稍后可重试发送。');
+        preview=await render(documentId,annotation.page,annotation.rects);
+        if(currentIdRef.current!==documentId||regionPreviewRef.current!==render||regionExportSequence.current!==sequence)return;
+      }
+      setKnowledgeDraft({documentId,page:annotation.page,rects:annotation.rects,quote:annotation.quote||'',initialComment:annotation.comment||'',preview});
+    }catch(error){notify(error.message);}
   };
   const sendCodexToKnowledge=({turn,item})=>{
     if(!vaultMode||!current||!turn||!item?.text)return;
@@ -385,18 +394,44 @@ export default function App() {
   const createAnnotation=async()=>{
     if(annotationBusy||!selection||!current||selection.documentId!==current.id)return;
     if(selection.rects.length>200){notify('选中的内容过长，请分段添加高亮。');return;}
-    const draft=newDraftRef.current||drafts.newDraft(selection);
-    if(draft.attempt&&!canRetryAnnotationAttempt(draft.attempt)){notify('这份草稿已超出安全重试时限。请先核对文献中的已保存批注；草稿仍保留，确认未保存后再放弃草稿并重新批注。');return;}
-    const snapshot=draft.attempt?draft:drafts.write({...draft,comment,color,attempt:{firstAttemptAt:new Date().toISOString(),body:{...draft.selection,documentId:undefined,comment,color,requestId:draft.requestId}}});
+    try{
+      await saveNewAnnotation(newDraftRef.current||drafts.newDraft(selection),comment,color,false);
+    }catch(error){notify(error.message);}
+  };
+  const saveNewAnnotation=async(draft,bodyComment,bodyColor,quick)=>{
+    if(draft.attempt&&!canRetryAnnotationAttempt(draft.attempt)){
+      notify('这份草稿已超出安全重试时限。请先核对文献中的已保存批注；草稿仍保留，确认未保存后再放弃草稿并重新批注。');
+      return;
+    }
+    const snapshot=draft.attempt?draft:drafts.write({
+      ...draft,comment:bodyComment,color:bodyColor,
+      attempt:{firstAttemptAt:new Date().toISOString(),body:{
+        ...draft.selection,documentId:undefined,comment:bodyComment,color:bodyColor,requestId:draft.requestId,
+      }},
+    });
     newDraftRef.current=snapshot;
     const {documentId}=snapshot;
     setAnnotationBusy(true);
-    try{const data=await trackAnnotation(api(`/documents/${documentId}/annotations`,{method:'POST',body:JSON.stringify(snapshot.attempt.body)}));drafts.clear(snapshot);if(currentIdRef.current!==documentId){notify('批注已保存到原文献。','success');return;}setAnnotations(as=>[...as.filter(a=>a.id!==data.annotation.id),data.annotation]);setModal(false);setSelection(null);setComment('');newDraftRef.current=null;setTab('annotations');revealNotes();setFocused(data.annotation.id);window.getSelection()?.removeAllRanges();notify(snapshot.selection.kind==='region'?'区域批注已保存。':'高亮与批注已保存。','success');}
-    catch(err){
-      // A definite validation rejection cannot have committed. Network/server
-      // failures retain the immutable attempt for an idempotent confirmation.
-      if([400,404,413].includes(err.status)){const retained=drafts.write({...snapshot,attempt:undefined});newDraftRef.current=retained;}
-      notify(`批注未确认保存，草稿已保留：${err.message}`);
+    try{
+      const data=await trackAnnotation(api('/documents/'+documentId+'/annotations',{method:'POST',body:JSON.stringify(snapshot.attempt.body)}));
+      drafts.clear(snapshot);
+      if(currentIdRef.current!==documentId){notify('批注已保存到原文献。','success');return;}
+      setAnnotations(as=>[...as.filter(a=>a.id!==data.annotation.id),data.annotation]);
+      setModal(false);setSelection(null);setComment('');newDraftRef.current=null;setFocused(data.annotation.id);
+      window.getSelection()?.removeAllRanges();
+      if(!quick){setTab('annotations');revealNotes();}
+      notify(snapshot.selection.kind==='region'?'区域批注已保存。':quick?'已添加高亮。':'高亮与批注已保存。','success');
+    }catch(err){
+      // Uncertain writes retain the same request ID and body for a safe retry.
+      const retained=[400,404,413].includes(err.status)?drafts.write({...snapshot,attempt:undefined}):snapshot;
+      if(currentIdRef.current===documentId){
+        newDraftRef.current=retained;
+        if(quick){
+          setSelection({...retained.selection,restored:true});
+          setComment(retained.comment);setColor(retained.color);setModal(true);
+        }
+      }
+      notify('批注未确认保存，草稿已保留：'+err.message);
     }finally{setAnnotationBusy(false);}
   };
   const updateAnnotation=async(documentId,id,body)=>{try{const data=await trackAnnotation(api(`/documents/${documentId}/annotations/${id}`,{method:'PATCH',body:JSON.stringify(body)}));if(currentIdRef.current===documentId)setAnnotations(as=>as.map(a=>a.id===id?data.annotation:a));return data.annotation;}catch(err){notify(err.message);throw err;}};
@@ -525,7 +560,7 @@ export default function App() {
         </div>
       </header>
       {current?<div className={`reading-layout ${visiblePanels.notes?'':'notes-hidden'}`}>
-        <Reader readingSnapshotRef={readingSnapshotRef} document={current} page={page} onPage={changePage} annotations={annotations} selection={selection} onSelection={setSelection} selectionLocked={opening||Boolean(knowledgeDraft)||modal||translationSettingsOpen||storageOpen||vaultPickerOpen||vaultPreparing||desktopSwitching} find={find} focusedAnnotation={focused} sourceFocus={sourceFocus} onDismissSource={dismissSourceFocus} historyState={historyState} onHistory={travelHistory} focusTick={focusTick} tocOpen={visiblePanels.navigation} navigationTab={navigationTab} onNavigationTabChange={setNavigationTab} onToggleToc={toggleToc} onBookmarkStateChange={bookmarksChanged} toolbarSlot={toolbarSlot} sidebarNavSlot={sidebarNavSlot} sidebarVisible={visiblePanels.library}/>
+        <Reader readingSnapshotRef={readingSnapshotRef} regionPreviewRef={regionPreviewRef} document={current} page={page} onPage={changePage} annotations={annotations} selection={selection} onSelection={setSelection} selectionLocked={opening||Boolean(knowledgeDraft)||modal||translationSettingsOpen||storageOpen||vaultPickerOpen||vaultPreparing||desktopSwitching} find={find} focusedAnnotation={focused} sourceFocus={sourceFocus} onDismissSource={dismissSourceFocus} historyState={historyState} onHistory={travelHistory} focusTick={focusTick} tocOpen={visiblePanels.navigation} navigationTab={navigationTab} onNavigationTabChange={setNavigationTab} onToggleToc={toggleToc} onBookmarkStateChange={bookmarksChanged} toolbarSlot={toolbarSlot} sidebarNavSlot={sidebarNavSlot} sidebarVisible={visiblePanels.library}/>
         <aside id="notes-panel" style={notebook.style} className={`notes-panel ${visiblePanels.notes?'':'collapsed'}`} aria-label="笔记与批注" inert={opening||!visiblePanels.notes||undefined} onKeyDown={event=>{if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();toggleNotes();}}}>
           {notebook.separator}
           <div className="v2-rail-header">

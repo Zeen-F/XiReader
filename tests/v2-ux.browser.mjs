@@ -37,6 +37,30 @@ export async function v2UxWorkflow({ browser, base, documentId }) {
     await expect(dialog).toHaveCount(0);
     await expect(paletteTrigger).toBeFocused();
 
+    if (documentId) {
+      const resource = base+'/api/documents/'+documentId;
+      let bookmarkTitle = '第一次书签';
+      await page.route(resource+'/toc', route => route.fulfill({ json: {
+        entries: [{ title: '目录上级', page: 1, children: [{ title: '嵌套章节', page: 1 }] }],
+      } }));
+      await page.route(resource+'/bookmarks', route => route.fulfill({ json: {
+        bookmarks: [{ id: 'palette-bookmark', title: bookmarkTitle, page: 1 }],
+      } }));
+      await paletteTrigger.click();
+      await input.fill('嵌套章节');
+      await expect(dialog.getByRole('option').first()).toContainText('嵌套章节');
+      await input.fill('第一次书签');
+      await expect(dialog.getByRole('option').first()).toContainText('第一次书签');
+      await input.press('Escape');
+      bookmarkTitle = '重新命名的书签';
+      await paletteTrigger.click();
+      await input.fill('重新命名的书签');
+      await expect(dialog.getByRole('option').first()).toContainText('重新命名的书签');
+      await input.press('Escape');
+      await page.unroute(resource+'/toc');
+      await page.unroute(resource+'/bookmarks');
+    }
+
     // 2. High-frequency shortcuts: R toggles region mode, B opens bookmarks
     await page.locator('.pdf-scroll').click({ position: { x: 12, y: 12 } });
     await page.keyboard.press('r');
@@ -57,7 +81,29 @@ export async function v2UxWorkflow({ browser, base, documentId }) {
     await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2, { steps: 5 });
     await page.mouse.up();
     await expect(page.getByRole('button', { name: '快速绿色高亮', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: '快速绿色高亮', exact: true }).click();
+    const highlight = page.getByRole('button', { name: '快速绿色高亮', exact: true });
+    if (documentId) {
+      const endpoint = base+'/api/documents/'+documentId+'/annotations';
+      const attempts = [];
+      await page.route(endpoint, async route => {
+        if (route.request().method() !== 'POST') return route.continue();
+        attempts.push(route.request().postDataJSON());
+        if (attempts.length !== 1) return route.continue();
+        const response = await route.fetch();
+        assert.equal(response.status(), 201);
+        await route.abort('failed');
+      });
+      await highlight.click();
+      const retry = page.getByRole('dialog', { name: /高亮与批注/ });
+      await expect(retry).toContainText('该次保存结果尚未确认');
+      await retry.getByRole('button', { name: '保存批注', exact: true }).click();
+      await expect(retry).not.toBeVisible();
+      assert.equal(attempts.length, 2);
+      assert.deepEqual(attempts[0], attempts[1]);
+      await page.unroute(endpoint);
+    } else {
+      await highlight.click();
+    }
     await expect(page.locator('.toast.success')).toContainText('高亮');
 
     await page.getByRole('tab', { name: /^批注/ }).click();

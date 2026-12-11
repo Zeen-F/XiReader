@@ -16,7 +16,7 @@ GlobalWorkerOptions.workerSrc = workerUrl;
 const FALLBACK_PAGE = { width: 612, height: 792 };
 const endpointLayer = node => (node?.nodeType === 1 ? node : node?.parentElement)?.closest('.pdf-paper .textLayer');
 
-export default function Reader({ readingSnapshotRef, document, page, onPage, annotations, selection, onSelection, selectionLocked: externalSelectionLocked, find, focusedAnnotation, sourceFocus, onDismissSource, historyState, onHistory, focusTick, tocOpen, navigationTab: controlledNavTab, onNavigationTabChange, onToggleToc, onBookmarkStateChange, toolbarSlot, sidebarNavSlot, sidebarVisible = true }) {
+export default function Reader({ readingSnapshotRef, regionPreviewRef, document, page, onPage, annotations, selection, onSelection, selectionLocked: externalSelectionLocked, find, focusedAnnotation, sourceFocus, onDismissSource, historyState, onHistory, focusTick, tocOpen, navigationTab: controlledNavTab, onNavigationTabChange, onToggleToc, onBookmarkStateChange, toolbarSlot, sidebarNavSlot, sidebarVisible = true }) {
   const [displayOpen, setDisplayOpen] = useState(false);
   const displayButton = useRef(null);
   const [preferences, setPreferences] = useState(readDisplayPreferences);
@@ -75,6 +75,36 @@ export default function Reader({ readingSnapshotRef, document, page, onPage, ann
   }, []);
   const pdfLoaded = Boolean(pdf) && loadedId === document.id;
   const busy = !pdfLoaded || !readyPages.has(page);
+
+  useEffect(() => {
+    if (!regionPreviewRef || !pdfLoaded) return;
+    const preview = async (documentId, pageNumber, rects) => {
+      if (documentId !== document.id || !rects?.length) throw new Error('当前文献或选区已变化，请重新选择。');
+      const left = Math.min(...rects.map(rect => rect.x));
+      const top = Math.min(...rects.map(rect => rect.y));
+      const width = Math.max(...rects.map(rect => rect.x + rect.width)) - left;
+      const height = Math.max(...rects.map(rect => rect.y + rect.height)) - top;
+      const source = await pdf.getPage(pageNumber);
+      const original = source.getViewport({ scale: 1 });
+      const scale = Math.min(2, 960 / Math.max(width * original.width, height * original.height));
+      const viewport = source.getViewport({ scale });
+      const canvas = window.document.createElement('canvas');
+      canvas.width = Math.max(1, Math.ceil(width * viewport.width));
+      canvas.height = Math.max(1, Math.ceil(height * viewport.height));
+      const canvasContext = canvas.getContext('2d');
+      if (!canvasContext) throw new Error('无法生成区域原图。');
+      await source.render({
+        canvasContext,
+        viewport,
+        transform: [1, 0, 0, 1, -left * viewport.width, -top * viewport.height],
+      }).promise;
+      return canvas.toDataURL('image/png');
+    };
+    regionPreviewRef.current = preview;
+    return () => {
+      if (regionPreviewRef.current === preview) regionPreviewRef.current = null;
+    };
+  }, [regionPreviewRef, document.id, pdf, pdfLoaded]);
 
   useEffect(() => { saveDisplayPreferences(preferences); }, [preferences]);
   useEffect(()=>{setDisplayOpen(false);},[document.id]);
