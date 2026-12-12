@@ -449,7 +449,7 @@ export function createApp({ dataDir, vaultDir = process.env.PAPERDESK_VAULT_DIR,
     HttpError, objectBody, uuidValue, options: codexOptions });
   registerLibraryApi({ app, db, documentOr404, serializeDocument, transaction, HttpError, objectBody });
   registerBookmarksApi({ app, db, documentOr404, transaction, HttpError, objectBody, uuidValue, pageValue });
-  registerKnowledgeExport({ app, vaultStore, documentOr404, HttpError, objectBody, stringValue, uuidValue, pageValue, rectanglesValue });
+  registerKnowledgeExport({ app, vaultStore, answerForExport: codexApi.answerForExport, documentOr404, HttpError, objectBody, stringValue, uuidValue, pageValue, rectanglesValue });
   const translationApi = registerTranslationApi({ app, dataDir, HttpError, options: translationOptions });
 
   app.get('/api/health', (_req, res) => res.json({ ok: true }));

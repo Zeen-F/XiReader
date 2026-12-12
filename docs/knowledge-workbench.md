@@ -23,3 +23,17 @@
 验证：XiReader 的 `npm run check` 包含导出幂等、输入冲突、原图损坏及 PDF 身份校验；知识工作台的 `test:paperdesk` 在两个真实服务和浏览器界面间验证文字／区域选区、失败重试、离线导入、缺失附件等待、图片复用及来源跳页。使用原创合成 PDF 和临时库，不访问个人文献。
 
 此功能不增加自动 OCR、库同步或后台 AI 整理。
+
+## 独立回答交换
+
+每轮正常完成且非空的最终回答可以单独收藏。入口在 AI 侧栏的「发送到知识库」。进度提示、中断、错误、结果未定、超出容量或最终文本为空的轮次不能发送。需要连接 Obsidian 库。原选区及原图继续使用原有接口。
+
+1. `POST /api/integrations/knowledge/answer/preview` 只接收 `documentId`、`sessionId`、`turnRequestId` 和 `itemId`。服务端按资料库、文献、会话与轮次读取原始记录。若本轮附带阅读上下文，先重算原快照的摘要，发现不一致则终止。核对通过后返回只读回答、参考和 `previewHash`。尚未写入交换包。已收藏的轮次显示既有附言。
+2. `POST /api/integrations/knowledge/answer` 附加 `previewHash` 和 `comment`，重新核验原记录。拒收客户端拼接的回答、页码或选区。使用原文献、会话和轮次标识在本地派生 UUIDv8。编号与当前阅读位置无关。不同轮次的同文回答分别收藏，同轮重试只有一个包。第一次提交返回 201，已保存的相同内容返回 200，内容不符返回 409 并保留原包。
+3. 仍写入 `Exports/<id>/`。先写摘要回执 `.request.json`，再原子提交 `manifest.json`。本版阅读问答只提供文字证据，无额外图片附件。不会伪造整页矩形或再发送旧版评论。交换包不附加会话、轮次、批注编号、用户提问或对话历史。
+
+清单 `xireader-answer/v1` 包含 `id`、原轮次的 `createdAt`、`engine`、可为空的 `model`、完整 `answer`（上限 100000 个 UTF-16 码元）、独立 `comment`（上限 20000）、`evidence`、`digestScope` 和 `sha256`。未附带阅读上下文时 `evidence` 为 null，无页码或文献信息。否则保留原轮次的文献标识、PDF 摘要、标题、页码、已发送的页文字、选文或区域标记、批注、成功补读的页面、限制与截断标记。区域只标注 `imageSent: false`。不读取翻页后的选区或后来修改的批注。
+
+`digestScope` 固定为 `manifest-except-sha256/sorted-json-utf8/v1`。去掉清单顶层的 `sha256` 字段，递归按键名排序对象，保留数组顺序，以无空白的 JSON.stringify 结果编码 UTF-8 并计算小写十六进制 SHA-256。校验范围只包括交换数据，不能证明原始 PDF 或解读结论正确。萃思校验后显示「AI 解读 · 待审核」。未升级的接收端可以保留包待后续处理。
+
+设置 `XIREADER_DISABLE_ANSWER_EXPORT=1` 并重启可停用独立回答提交。原会话、待接收包及原选区功能继续保留。仅在合成库验收，模拟 CLI 的测试不能确认真实服务可用性。

@@ -1,3 +1,4 @@
+import { originalAnswer } from './answer-export.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import {
@@ -111,11 +112,14 @@ export function registerCodexApi({
   const cwd = path.join(dataDir, 'codex-empty-runtime');
   const antigravityCwd = path.join(dataDir, 'antigravity-empty-runtime');
 
+  // Cache discovery only for the lifetime of this particular, still connected child.
+  let readyRpc;
+  let readyUntil = 0;
   const runtime = async () => {
     if (runtimePromise) {
       const pending = runtimePromise;
       const previous = await pending;
-      if (!previous.closed) return previous;
+      if (!previous.closed && requestGuards.has(previous)) return previous;
       if (runtimePromise === pending) runtimePromise = null;
       else return runtime();
     }
@@ -130,7 +134,19 @@ export function registerCodexApi({
               }
             });
           };
+          guard.account = ({method}) => {
+            if (method !== 'account/updated' || rpc !== readyRpc) return;
+            readyRpc = undefined;
+            connections['codex-cli'] = {
+              state: 'disconnected', message: '登录状态已变化，请重新检查连接。', models: [],
+            };
+          };
           guard.disconnect = () => {
+            rpc.off('notification', guard.account);
+            rpc.off('disconnect', guard.disconnect);
+            rpc.off('request', guard);
+            requestGuards.delete(rpc);
+            readyRpc = undefined;
             if (!closing) {
               connections['codex-cli'] = {
                 state: 'error',
@@ -140,6 +156,7 @@ export function registerCodexApi({
             }
           };
           rpc.on('request', guard);
+          rpc.on('notification', guard.account);
           rpc.on('disconnect', guard.disconnect);
           requestGuards.set(rpc, guard);
           return rpc;
@@ -166,6 +183,10 @@ export function registerCodexApi({
   const connect = async (engine = DEFAULT_CLI_ENGINE, { forceRefresh = false } = {}) => {
     const existingWork = connectionWork.get(engine);
     if (existingWork) return existingWork;
+    if (!forceRefresh && engine === 'codex-cli' && readyRpc && !readyRpc.closed &&
+        performance.now() < readyUntil && connections[engine].state === 'ready') {
+      return connections[engine];
+    }
     const label = cliEngineMeta(engine).label;
     connections[engine] = {
       state: 'connecting',
@@ -181,7 +202,15 @@ export function registerCodexApi({
             forceRefresh,
           });
         } else {
-          connections[engine] = await queryReadingCapabilities(await runtime());
+          readyRpc = undefined;
+          const rpc = await runtime();
+          const capabilities = await queryReadingCapabilities(rpc);
+          if (rpc.closed || !requestGuards.has(rpc)) throw new Error('Codex CLI 连接已断开。');
+          connections[engine] = capabilities;
+          if (capabilities.state === 'ready') {
+            readyRpc = rpc;
+            readyUntil = performance.now() + 60_000;
+          }
         }
       } catch (error) {
         connections[engine] =
@@ -272,7 +301,7 @@ export function registerCodexApi({
     if (live.has(id)) {
       const value = live.get(id);
       if (value.state.binding.documentId !== doc.id) throw new HttpError(409, '会话文献不一致。');
-      if (!value.rpc.closed) return value;
+      if (!value.rpc.closed && requestGuards.has(value.rpc)) return value;
       value.dispose();
       live.delete(id);
     }
@@ -604,6 +633,7 @@ export function registerCodexApi({
           },
         });
         mutateTurn((_targetSession, targetTurn) => {
+          if (answer.length > MAX_ANSWER) targetTurn.answerTruncated = true;
           targetTurn.items = [{ id: 'agy-1', text: answer.slice(0, MAX_ANSWER) }];
           targetTurn.status = 'completed';
           delete targetTurn.error;
@@ -706,6 +736,9 @@ export function registerCodexApi({
   });
 
   return {
+    answerForExport(doc, sessionId, requestId, itemId) {
+      return originalAnswer(doc, getSession(doc, sessionId), requestId, itemId, HttpError);
+    },
     async close() {
       closing = true;
       for (const activeAgy of antigravityActive.values()) {
@@ -725,6 +758,7 @@ export function registerCodexApi({
         for (const [rpc, guard] of requestGuards) {
           rpc.off('request', guard);
           rpc.off('disconnect', guard.disconnect);
+          rpc.off('notification', guard.account);
         }
         requestGuards.clear();
         for (const value of live.values()) value.dispose();

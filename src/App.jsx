@@ -382,14 +382,9 @@ export default function App() {
       setKnowledgeDraft({documentId,page:annotation.page,rects:annotation.rects,quote:annotation.quote||'',initialComment:annotation.comment||'',preview});
     }catch(error){notify(error.message);}
   };
-  const sendCodexToKnowledge=({turn,item})=>{
-    if(!vaultMode||!current||!turn||!item?.text)return;
-    const anchor=turn.snapshot?.annotation?annotations.find(a=>a.id===turn.snapshot.annotation.id):null;
-    const rects=anchor?.rects?.length?anchor.rects:[{x:0.04,y:0.04,width:0.92,height:0.92}];
-    const quote=anchor?.quote||turn.snapshot?.selection?.quote||'';
-    const targetPage=anchor?.page||turn.snapshot?.page||page;
-    const engineLabel=cliEngineMeta(turn.engine).label;
-    setKnowledgeDraft({documentId:current.id,page:targetPage,rects,quote,initialComment:`${engineLabel} AI 解读 · PDF 第 ${targetPage} 页（请核对原文）：\n\n${item.text}`});
+  const sendCodexToKnowledge=({sessionId,turn,item})=>{
+    if(!vaultMode||!current||!sessionId||!turn||!item?.id)return;
+    setKnowledgeDraft({answer:{documentId:current.id,sessionId,turnRequestId:turn.requestId,itemId:item.id}});
   };
   const createAnnotation=async()=>{
     if(annotationBusy||!selection||!current||selection.documentId!==current.id)return;

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUp, Eye, LoaderCircle, Square, X } from 'lucide-react';
+import { completedAnswer } from '../shared/answer-export.mjs';
 import CodexContextTray from './CodexContextTray.jsx';
 import CodexConnection from './CodexConnection.jsx';
 import CodexMarkdown from './codex-markdown.jsx';
@@ -330,7 +331,7 @@ function Composer({
               {turn.modelSelection && (
                 <small>{turn.modelSelection.model} · {turn.modelSelection.effort || '默认推理'}</small>
               )}
-              {turn.status === 'completed' && turn.items.filter(item => item.text.trim()).slice(-1).map(item => (
+              {completedAnswer(turn) && turn.items.slice(-1).map(item => (
                 <div className="codex-message-actions" key={item.id}>
                   <button type="button" disabled={busy} onClick={() => setSaveReview({ turn, item, target: 'notes' })}>保存回答到笔记</button>
                   {turn.snapshot.annotation && (
@@ -340,8 +341,8 @@ function Composer({
                     <button
                       type="button"
                       disabled={busy || !vaultMode}
-                      title={vaultMode ? '连同页码与原文发往知识工作台收集箱' : '请先连接 Obsidian 知识库'}
-                      onClick={() => onSendAnswerToKnowledge({ turn, item })}
+                      title={vaultMode ? '收藏原回答与本轮实际附带的参考资料' : '请先连接 Obsidian 知识库'}
+                      onClick={() => onSendAnswerToKnowledge({ sessionId: session.id, turn, item })}
                     >
                       发送到知识库
                     </button>
@@ -351,6 +352,7 @@ function Composer({
               {savedMessage?.requestId === turn.requestId && (
                 <p className="codex-save-confirmation" role="status" tabIndex={-1}>{savedMessage.text}</p>
               )}
+              {turn.answerTruncated && <p role="alert" className="inline-error">回答超过本机容量上限，已保留部分内容，无法收藏。</p>}
               {turn.error && <p role="alert" className="inline-error">{turn.error}</p>}
               {(turn.toolReads || []).map(tool => (
                 <details className="codex-tool-event" key={tool.id}>
@@ -754,20 +756,31 @@ function CodexChat({
     return () => { alive.current = false; ++generation.current; };
   }, [loadList]);
 
+  const latestTurn = current?.turns.at(-1);
+  const pollDelay = !activeStates.has(latestTurn?.status) ? 3000
+    : latestTurn.items.some(item => item.text) ? 350 : 150;
   useEffect(() => {
     if (!current) return;
     let stopped = false;
+    let timer;
+    const started = performance.now();
     const tick = async () => {
+      const before = currentRef.current;
       try {
         const result = await api(`${base}/sessions/${current.id}?libraryId=${libraryId}`);
-        if (!stopped && alive.current && currentRef.current?.id === current.id) setCurrent(result.session);
+        // A slower read must never undo a newer send, stop or session switch.
+        if (!stopped && alive.current) setCurrent(prev => prev === before ? result.session : prev);
       } catch (e) {
         if (!stopped && alive.current) setError(e.message);
       }
+      if (!stopped) {
+        const delay = performance.now() - started > 5000 && pollDelay === 150 ? 600 : pollDelay;
+        timer = setTimeout(tick, delay);
+      }
     };
-    const timer = setInterval(tick, 600);
-    return () => { stopped = true; clearInterval(timer); };
-  }, [base, libraryId, current?.id]);
+    timer = setTimeout(tick, pollDelay);
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [base, libraryId, current?.id, pollDelay]);
 
   const create = async () => {
     if (busy || createLock.current) return;
@@ -793,7 +806,8 @@ function CodexChat({
           sessionStorage.setItem(pointer, result.session.id);
           localStorage.setItem(pointer, result.session.id);
         } catch { /* ignore */ }
-        await loadList();
+        const { id, title } = result.session;
+        setSessions(list => list.some(s => s.id === id) ? list : [...list, { id, title }]);
       }
     } catch (e) {
       if (alive.current) setError(e.message);

@@ -1870,3 +1870,9 @@ body {
   font-size: 11px;
   color: var(--muted);
 }
+
+/* Keep reference text readable without pushing the confirmation out of the dialog. */
+.knowledge-answer { max-height: 38vh; overflow: auto; overflow-wrap: anywhere; margin: 12px 0; }
+.knowledge-answer summary { cursor: pointer; padding-block: 5px; }
+.knowledge-answer p, .knowledge-original { white-space: pre-wrap; line-height: 1.65; }
+.knowledge-original { margin: 8px 0; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }

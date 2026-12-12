@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { originalAnswer } from '../server/answer-export.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
@@ -293,6 +294,15 @@ test('multi-CLI API supports switching between Codex and Antigravity with isolat
   }
   assert.equal(afterTurn2.turns[1].status, 'completed');
   assert.equal(afterTurn2.turns[1].engine, 'antigravity-cli');
+  const agyTurn = afterTurn2.turns[1];
+  const exported = originalAnswer(
+    {id:doc.id, sha256:doc.pdfSha256}, afterTurn2, agyTurn.requestId, agyTurn.items.at(-1).id, Error,
+  );
+  assert.equal(exported.engine, 'antigravity-cli');
+  assert.equal(exported.answer, agyTurn.items.at(-1).text);
+  assert.equal(exported.evidence.page, 1);
+  assert.equal(exported.evidence.selection, null);
+  assert.ok(!JSON.stringify(exported).includes(sessionId));
   assert.equal(afterTurn2.threadIds?.['codex-cli'], codexThreadId);
   assert.equal(afterTurn2.threadIds?.['antigravity-cli'], '11111111-2222-4333-8444-555555555555');
 

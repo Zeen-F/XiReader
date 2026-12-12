@@ -25,6 +25,7 @@ export default function CodexConnection({
 }) {
   const [checkingEngine, setCheckingEngine] = useState(null);
   const autoCheckedEngines = useRef(new Set());
+  const checks = useRef(new Map());
   const checking = checkingEngine === engine;
   const meta = cliEngineMeta(engine);
 
@@ -37,17 +38,20 @@ export default function CodexConnection({
         ? '/codex/connection'
         : `/codex/connection?engine=${encodeURIComponent(targetEngine)}`;
     const read = async () => {
+      const stamp = checks.current.get(targetEngine);
       try {
+        if (stamp?.pending) return;
         const value = await api(endpoint);
-        if (alive) {
+        if (alive && stamp === checks.current.get(targetEngine)) {
           onConnection(targetEngine, (previous) =>
             JSON.stringify(previous) === JSON.stringify(value) ? previous : value,
           );
         }
       } catch {
         /* retry on next poll */
+      } finally {
+        if (alive) timer = setTimeout(read, 3000);
       }
-      if (alive) timer = setTimeout(read, 3000);
     };
     void read();
     return () => {
@@ -58,7 +62,9 @@ export default function CodexConnection({
 
   const check = useCallback(
     async (targetEngine = engine) => {
-      if (checkingEngine === targetEngine) return;
+      if (checks.current.get(targetEngine)?.pending) return;
+      const stamp = { pending: true };
+      checks.current.set(targetEngine, stamp);
       setCheckingEngine(targetEngine);
       const targetMeta = cliEngineMeta(targetEngine);
       onConnection(targetEngine, {
@@ -75,10 +81,11 @@ export default function CodexConnection({
       } catch (error) {
         onConnection(targetEngine, { state: 'error', message: error.message, models: [] });
       } finally {
+        stamp.pending = false;
         setCheckingEngine((prev) => (prev === targetEngine ? null : prev));
       }
     },
-    [checkingEngine, engine, onConnection],
+    [engine, onConnection],
   );
 
   useEffect(() => {
