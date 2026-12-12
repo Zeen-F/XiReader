@@ -466,9 +466,10 @@ export function createApp({ dataDir, vaultDir = process.env.PAPERDESK_VAULT_DIR,
       verifyDocument: doc => verifyDiscussionPdf(doc, documentPdfPath(doc), HttpError),
       HttpError, objectBody, uuidValue, stringValue, pageValue });
   } catch (error) { pluginApi.close(); db.close(); throw error; }
-  const ai = readScope('ai');
-  const codexApi = registerCodexApi({ app: ai.reader, db, dataDir, vaultStore, libraryId,
-    documentOr404: ai.readingDocument,
+  // Older AI modules expect the full router and a synchronous lookup.
+  // Only a scope-aware module opts into the asynchronous single-document path.
+  const codexApi = registerCodexApi({ app, db, dataDir, vaultStore, libraryId,
+    documentOr404, ...readScope('ai'),
     verifyDocument: doc => verifyDiscussionPdf(doc, documentPdfPath(doc), HttpError),
     HttpError, objectBody, uuidValue, options: codexOptions });
   registerLibraryApi({ app, db, documentOr404, serializeDocument, transaction, HttpError, objectBody });

@@ -81,11 +81,13 @@ function buildCrossEngineExcerpt(session, targetEngine) {
 
 export function registerCodexApi({
   app,
+  reader = app,
   db,
   dataDir,
   vaultStore,
   libraryId,
   documentOr404,
+  readingDocument = documentOr404,
   verifyDocument,
   HttpError,
   objectBody,
@@ -228,7 +230,7 @@ export function registerCodexApi({
     }
   };
 
-  app.get('/api/codex/engines', (_req, res) => {
+  reader.get('/api/codex/engines', (_req, res) => {
     res.json({
       engines: CLI_ENGINES.map((meta) => ({
         ...meta,
@@ -237,12 +239,12 @@ export function registerCodexApi({
     });
   });
 
-  app.get('/api/codex/connection', (req, res) => {
+  reader.get('/api/codex/connection', (req, res) => {
     const engine = resolveEngine(req.query.engine);
     res.json(connections[engine]);
   });
 
-  app.post('/api/codex/connection', async (req, res) => {
+  reader.post('/api/codex/connection', async (req, res) => {
     const body = objectBody(req.body, ['engine']);
     const engine = resolveEngine(body.engine);
     if (closing) throw new HttpError(503, '服务正在关闭。');
@@ -251,7 +253,7 @@ export function registerCodexApi({
 
   const getDoc = (req, input) => {
     if (input.libraryId !== libraryId) throw new HttpError(409, '当前文献库与请求不一致。');
-    return documentOr404(uuidValue(req.params.id, '文献'));
+    return readingDocument(uuidValue(req.params.id, '文献'));
   };
 
   const load = (doc) => {
@@ -318,7 +320,7 @@ export function registerCodexApi({
           readBoundedDocumentPages({
             arguments: args,
             binding,
-            document: await documentOr404(doc.id),
+            document: await readingDocument(doc.id),
             verifyDocument,
             readPage: (number) =>
               db.prepare('SELECT text FROM pages WHERE document_id=? AND page=?').get(doc.id, number)
@@ -361,7 +363,7 @@ export function registerCodexApi({
 
   const base = '/api/documents/:id/codex';
 
-  app.get(`${base}/sessions`, async (req, res) => {
+  reader.get(`${base}/sessions`, async (req, res) => {
     const doc = await getDoc(req, req.query);
     res.json({
       sessions: load(doc).sessions.map((s) => ({
@@ -375,7 +377,7 @@ export function registerCodexApi({
     });
   });
 
-  app.post(`${base}/sessions`, async (req, res) => {
+  reader.post(`${base}/sessions`, async (req, res) => {
     const body = objectBody(req.body, ['libraryId', 'pdfSha256', 'ownerId', 'requestId', 'title']);
     const doc = await getDoc(req, body);
     verifyDocument(doc);
@@ -404,12 +406,12 @@ export function registerCodexApi({
     res.status(201).json({ session: result });
   });
 
-  app.get(`${base}/sessions/:sessionId`, async (req, res) => {
+  reader.get(`${base}/sessions/:sessionId`, async (req, res) => {
     const doc = await getDoc(req, req.query);
     res.json({ session: getSession(doc, req.params.sessionId) });
   });
 
-  app.post(`${base}/context`, async (req, res) => {
+  reader.post(`${base}/context`, async (req, res) => {
     const body = objectBody(req.body, ['libraryId', 'capture']);
     const doc = await getDoc(req, body);
     const context = await snapshot(doc, body.capture);
@@ -422,7 +424,7 @@ export function registerCodexApi({
     res.json({ previewId, context });
   });
 
-  app.post(`${base}/sessions/:sessionId/turns`, async (req, res) => {
+  reader.post(`${base}/sessions/:sessionId/turns`, async (req, res) => {
     const body = objectBody(req.body, [
       'libraryId',
       'requestId',
@@ -669,7 +671,7 @@ export function registerCodexApi({
     return res.json({ session: initialSession, replayed: false });
   });
 
-  app.post(`${base}/sessions/:sessionId/stop`, async (req, res) => {
+  reader.post(`${base}/sessions/:sessionId/stop`, async (req, res) => {
     objectBody(req.body, ['libraryId']);
     const doc = await getDoc(req, req.body);
     const saved = getSession(doc, req.params.sessionId);
@@ -690,7 +692,7 @@ export function registerCodexApi({
     res.json({ session: value?.view() || saved });
   });
 
-  app.post(`${base}/sessions/:sessionId/recover`, async (req, res) => {
+  reader.post(`${base}/sessions/:sessionId/recover`, async (req, res) => {
     objectBody(req.body, ['libraryId']);
     const doc = await getDoc(req, req.body);
     const saved = getSession(doc, req.params.sessionId);
@@ -725,7 +727,7 @@ export function registerCodexApi({
     return res.json({ session: after });
   });
 
-  app.post(`${base}/sessions/:sessionId/deny`, async (req, res) => {
+  reader.post(`${base}/sessions/:sessionId/deny`, async (req, res) => {
     objectBody(req.body, ['libraryId', 'approvalId']);
     const doc = await getDoc(req, req.body);
     const saved = getSession(doc, req.params.sessionId);
