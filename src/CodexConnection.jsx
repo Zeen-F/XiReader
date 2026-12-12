@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { DEFAULT_CLI_ENGINE, cliEngineMeta } from '../shared/cli-engines.mjs';
 import { api } from './api.js';
+import { usePanelPoll } from './use-panel-poll.js';
 
 const names = {
   disconnected: '未检查',
@@ -11,54 +12,24 @@ const names = {
   error: '连接错误',
 };
 
-export default function CodexConnection({
-  engine = DEFAULT_CLI_ENGINE,
-  engines,
-  onEngineChange,
-  connection,
-  onConnection,
-  selection,
-  onSelection,
-  busy,
-  compact = false,
-  autoCheck = false,
-}) {
+// The controls move from the banner to the toolbar when a check succeeds.
+// Keep request ownership in the chat so a remount cannot restart discovery.
+export function useCodexConnection({ engine, connection, onConnection, active }) {
   const [checkingEngine, setCheckingEngine] = useState(null);
   const autoCheckedEngines = useRef(new Set());
   const checks = useRef(new Map());
   const checking = checkingEngine === engine;
-  const meta = cliEngineMeta(engine);
-
-  useEffect(() => {
-    let alive = true;
-    let timer;
-    const targetEngine = engine;
-    const endpoint =
-      targetEngine === DEFAULT_CLI_ENGINE
-        ? '/codex/connection'
-        : `/codex/connection?engine=${encodeURIComponent(targetEngine)}`;
-    const read = async () => {
-      const stamp = checks.current.get(targetEngine);
-      try {
-        if (stamp?.pending) return;
-        const value = await api(endpoint);
-        if (alive && stamp === checks.current.get(targetEngine)) {
-          onConnection(targetEngine, (previous) =>
-            JSON.stringify(previous) === JSON.stringify(value) ? previous : value,
-          );
-        }
-      } catch {
-        /* retry on next poll */
-      } finally {
-        if (alive) timer = setTimeout(read, 3000);
-      }
-    };
-    void read();
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
+  const read = useCallback(async signal => {
+    const stamp = checks.current.get(engine);
+    if (stamp?.pending) return;
+    const endpoint = engine === DEFAULT_CLI_ENGINE
+      ? '/codex/connection'
+      : `/codex/connection?engine=${encodeURIComponent(engine)}`;
+    const value = await api(endpoint, { signal });
+    signal.throwIfAborted();
+    if (stamp === checks.current.get(engine)) onConnection(engine, value);
   }, [engine, onConnection]);
+  usePanelPoll(active, read, 3000, true);
 
   const check = useCallback(
     async (targetEngine = engine) => {
@@ -89,13 +60,28 @@ export default function CodexConnection({
   );
 
   useEffect(() => {
-    if (!autoCheck || engine === DEFAULT_CLI_ENGINE) return;
+    if (!active || engine === DEFAULT_CLI_ENGINE) return;
     if (connection.state !== 'disconnected') return;
     if (autoCheckedEngines.current.has(engine)) return;
     autoCheckedEngines.current.add(engine);
     void check(engine);
-  }, [autoCheck, engine, connection.state, check]);
+  }, [active, engine, connection.state, check]);
 
+  return { checking, check };
+}
+
+export default function CodexConnection({
+  engine = DEFAULT_CLI_ENGINE,
+  engines,
+  onEngineChange,
+  connection,
+  controls: { checking, check },
+  selection,
+  onSelection,
+  busy,
+  compact = false,
+}) {
+  const meta = cliEngineMeta(engine);
   const model = connection.models?.find((m) => m.id === selection?.model);
 
   if (compact && connection.state === 'ready') {

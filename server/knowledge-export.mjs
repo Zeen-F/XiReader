@@ -9,18 +9,18 @@ function within(root, target) { const r=path.relative(root,target); return !r.st
 function checked(root, target) { let cursor=target; while(!fs.existsSync(cursor))cursor=path.dirname(cursor); if(!within(root,fs.realpathSync(cursor)))throw new Error('导出位置指向知识库之外。');return target; }
 function write(file, bytes) { const temp=file+'.'+randomUUID()+'.tmp'; try{fs.writeFileSync(temp,bytes,{flag:'wx',mode:0o600});const fd=fs.openSync(temp,'r+');try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}fs.renameSync(temp,file);if(hash(fs.readFileSync(file))!==hash(bytes))throw new Error('导出读回校验失败。');}finally{if(fs.existsSync(temp))fs.unlinkSync(temp);} }
 
-export function registerKnowledgeExport({ app, vaultStore, answerForExport, documentOr404, HttpError, objectBody, stringValue, uuidValue, pageValue, rectanglesValue }) {
+export function registerKnowledgeExport({ app, reader, readingDocument, vaultStore, answerForExport, documentOr404, HttpError, objectBody, stringValue, uuidValue, pageValue, rectanglesValue }) {
   const requireVault = () => {
     if (!vaultStore) throw new HttpError(409, '请先在 XiReader 连接 Obsidian 知识库，再发送到知识工作台。');
   };
-  app.get('/api/integrations/knowledge/status', (_req, res) => {
+  reader.get('/api/integrations/knowledge/status', (_req, res) => {
     requireVault();
     res.json({ schema: 'paperdesk-knowledge/v1', vaultPath: vaultStore.vaultDir,
       subdir: relative(vaultStore.vaultDir, vaultStore.rootDir) });
   });
-  app.get('/api/integrations/knowledge/source/:id', (req, res) => {
+  reader.get('/api/integrations/knowledge/source/:id', async (req, res) => {
     requireVault();
-    const id = uuidValue(req.params.id, '文献'), doc = documentOr404(id);
+    const id = uuidValue(req.params.id, '文献'), doc = await readingDocument(id);
     const record = vaultStore.readDocument(id);
     vaultStore.readPdfSnapshot(id, doc.sha256);
     res.json({ documentId: id, pdfSha256: doc.sha256, pageCount: doc.page_count,

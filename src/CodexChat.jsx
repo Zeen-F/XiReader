@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom';
 import { ArrowUp, Eye, LoaderCircle, Square, X } from 'lucide-react';
 import { completedAnswer } from '../shared/answer-export.mjs';
 import CodexContextTray from './CodexContextTray.jsx';
-import CodexConnection from './CodexConnection.jsx';
+import CodexConnection, { useCodexConnection } from './CodexConnection.jsx';
+import { backgroundPolling, usePanelPoll } from './use-panel-poll.js';
 import CodexMarkdown from './codex-markdown.jsx';
 import {
   CLI_ENGINES,
@@ -32,7 +33,7 @@ const labels = {
 function Composer({
   libraryId, document, session, onSession, capture, annotation, onStateChange,
   onSaveAnswer, onSendAnswerToKnowledge, vaultMode, engine, engines, onEngineChange,
-  connection, modelSelection, onConnection, onModelSelection, readingPage, selection,
+  connection, modelSelection, controls, onModelSelection, readingPage, selection,
   onExplicitTurn, initialSelectionIncluded = true,
 }) {
   const engineMeta = cliEngineMeta(engine);
@@ -452,11 +453,10 @@ function Composer({
         {connection.state !== 'ready' && (
           <CodexConnection
             compact
-            autoCheck={engine !== DEFAULT_CLI_ENGINE}
             engine={engine}
             engines={engines}
             connection={connection}
-            onConnection={onConnection}
+            controls={controls}
             selection={modelSelection}
             onSelection={onModelSelection}
             busy={busy || active}
@@ -496,11 +496,10 @@ function Composer({
               {connection.state === 'ready' && (
                 <CodexConnection
                   compact
-                  autoCheck={engine !== DEFAULT_CLI_ENGINE}
                   engine={engine}
                   engines={engines}
                   connection={connection}
-                  onConnection={onConnection}
+                  controls={controls}
                   selection={modelSelection}
                   onSelection={onModelSelection}
                   busy={busy || active}
@@ -621,7 +620,7 @@ function Snapshot({ context }) {
 }
 
 function CodexChat({
-  libraryId, document, page, selection, annotation, readingSnapshotRef,
+  active, libraryId, document, page, selection, annotation, readingSnapshotRef,
   onStateChange, target, onSaveAnswer, onSendAnswerToKnowledge, vaultMode,
 }) {
   const [engine, setEngineState] = useState(() => {
@@ -663,6 +662,7 @@ function CodexChat({
     setModelSelections((prev) => ({ ...prev, [engine]: nextSelection }));
   }, [engine]);
   const connection = connections[engine];
+  const controls = useCodexConnection({ engine, connection, onConnection: updateConnection, active });
   const modelSelection = modelSelections[engine] || null;
   const [sessions, setSessions] = useState([]);
   const [current, setCurrent] = useState(null);
@@ -757,30 +757,31 @@ function CodexChat({
   }, [loadList]);
 
   const latestTurn = current?.turns.at(-1);
-  const pollDelay = !activeStates.has(latestTurn?.status) ? 3000
+  const pollDelay = !activeStates.has(latestTurn?.status) ? (backgroundPolling ? 3000 : 0)
     : latestTurn.items.some(item => item.text) ? 350 : 150;
-  useEffect(() => {
-    if (!current) return;
-    let stopped = false;
-    let timer;
-    const started = performance.now();
-    const tick = async () => {
-      const before = currentRef.current;
-      try {
-        const result = await api(`${base}/sessions/${current.id}?libraryId=${libraryId}`);
-        // A slower read must never undo a newer send, stop or session switch.
-        if (!stopped && alive.current) setCurrent(prev => prev === before ? result.session : prev);
-      } catch (e) {
-        if (!stopped && alive.current) setError(e.message);
+  const sessionId = current?.id;
+  const [pollError, setPollError] = useState('');
+  useEffect(() => setPollError(''), [sessionId]);
+  const readSession = useCallback(async signal => {
+    const before = currentRef.current;
+    const seq = generation.current;
+    if (!before || before.id !== sessionId) return;
+    try {
+      const result = await api(`${base}/sessions/${sessionId}?libraryId=${libraryId}`, { signal });
+      signal.throwIfAborted();
+      // A slower read must never undo a newer send, stop or session switch.
+      if (alive.current && seq === generation.current) {
+        setPollError('');
+        setCurrent(prev => prev === before ? result.session : prev);
       }
-      if (!stopped) {
-        const delay = performance.now() - started > 5000 && pollDelay === 150 ? 600 : pollDelay;
-        timer = setTimeout(tick, delay);
+    } catch (error) {
+      if (!signal.aborted && alive.current && seq === generation.current && currentRef.current === before) {
+        setPollError(error.message);
       }
-    };
-    timer = setTimeout(tick, pollDelay);
-    return () => { stopped = true; clearTimeout(timer); };
-  }, [base, libraryId, current?.id, pollDelay]);
+      throw error;
+    }
+  }, [base, libraryId, sessionId]);
+  usePanelPoll(active, sessionId ? readSession : null, pollDelay);
 
   const create = async () => {
     if (busy || createLock.current) return;
@@ -863,18 +864,17 @@ function CodexChat({
       </header>
       {!current && (
         <CodexConnection
-          autoCheck={engine !== DEFAULT_CLI_ENGINE}
           engine={engine}
           engines={CLI_ENGINES}
           onEngineChange={setEngine}
           connection={connection}
-          onConnection={updateConnection}
+          controls={controls}
           selection={modelSelection}
           onSelection={updateModelSelection}
           busy={busy}
         />
       )}
-      {error && <p className="inline-error" role="alert">{error}</p>}
+      {(error || pollError) && <p className="inline-error" role="alert">{error || pollError}</p>}
       {current ? (
         <Composer
           key={current.id}
@@ -893,7 +893,7 @@ function CodexChat({
           onEngineChange={setEngine}
           connection={connection}
           modelSelection={modelSelection}
-          onConnection={updateConnection}
+          controls={controls}
           onModelSelection={updateModelSelection}
           onExplicitTurn={() => setFocusedMessage(null)}
           readingPage={page}
@@ -923,5 +923,5 @@ function CodexChat({
 export default function LazyCodexChat({ active, ...props }) {
   const [opened, setOpened] = useState(active);
   useEffect(() => { if (active) setOpened(true); }, [active]);
-  return opened ? <CodexChat {...props} /> : null;
+  return opened ? <CodexChat active={active || backgroundPolling} {...props} /> : null;
 }

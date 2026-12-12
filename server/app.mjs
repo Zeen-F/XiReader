@@ -328,8 +328,6 @@ export function createApp({ dataDir, vaultDir = process.env.PAPERDESK_VAULT_DIR,
     try {
       await ready;
       if (closed) throw new HttpError(503,'阅读服务正在关闭，请重新启动后重试。');
-      // A file picker inventory must not parse or automatically index PDF bodies.
-      if (vaultIndex && !(req.method === 'GET' && req.path === '/vault/pdfs')) await vaultIndex.refresh();
       next();
     } catch (error) { next(error); }
   });
@@ -344,6 +342,16 @@ export function createApp({ dataDir, vaultDir = process.env.PAPERDESK_VAULT_DIR,
   app.use('/api/integrations/knowledge/export', express.json({ limit: '30mb' }));
   app.use(express.json({ limit: '2mb' }));
   app.use(acceptingRequests);
+  // Opt in endpoint by endpoint. New routes, searches and general mutations
+  // still require a complete vault projection by default.
+  const scoped = express.Router();
+  app.use(scoped);
+  app.use('/api', async (_req, _res, next) => {
+    if (vaultIndex) await vaultIndex.refresh();
+    acceptingRequests(_req, _res, next);
+  });
+  const fullRefresh = new Set((process.env.XIREADER_FULL_REFRESH || '').split(',').map(key => key.trim()));
+  const useFull = key => fullRefresh.has('all') || fullRefresh.has(key);
   const upload = multer({
     storage: multer.diskStorage({ destination: incomingDir, filename: (_req, _file, callback) => callback(null, `${randomUUID()}.upload`) }),
     limits: { files: 1, fields: 0, parts: 1 },
@@ -410,6 +418,14 @@ export function createApp({ dataDir, vaultDir = process.env.PAPERDESK_VAULT_DIR,
   }
   function documentOr404(id) {
     if (vaultIndex && !vaultIndex.insideTransaction) vaultIndex.syncKnown();
+    return indexedDocument(id);
+  }
+  async function loadScopedDocument(id) {
+    if (vaultIndex) await vaultIndex.refreshDocument(id);
+    if (closed) throw new HttpError(503, '阅读服务正在关闭，请重新启动后重试。');
+    return indexedDocument(id);
+  }
+  function indexedDocument(id) {
     const unavailable = vaultIndex?.unavailableDocument(id);
     if (unavailable) throw new HttpError(409, `《${unavailable.document.title}》的 PDF 需要核对。请在文献栏查看文件状态。`);
     const row = findDocument.get(id);
@@ -433,8 +449,14 @@ export function createApp({ dataDir, vaultDir = process.env.PAPERDESK_VAULT_DIR,
       throw error;
     }
   }
+  function readScope(key) {
+    return useFull(key) ? { reader: app, readingDocument: documentOr404 }
+      : { reader: scoped, readingDocument: loadScopedDocument };
+  }
+  const { reader, readingDocument } = readScope('reader');
   const pluginApi = registerPluginApi({
     app, db, dataDir: vaultConfig?.libraryDir || dataDir, documentOr404, serializeDocument, transaction,
+    ...readScope('plugin'), revoke: scoped,
     HttpError, objectBody, stringValue, pageValue, rectanglesValue,
     verifyEvidenceDocument: doc => verifyDiscussionPdf(doc, documentPdfPath(doc), HttpError),
   });
@@ -444,20 +466,23 @@ export function createApp({ dataDir, vaultDir = process.env.PAPERDESK_VAULT_DIR,
       verifyDocument: doc => verifyDiscussionPdf(doc, documentPdfPath(doc), HttpError),
       HttpError, objectBody, uuidValue, stringValue, pageValue });
   } catch (error) { pluginApi.close(); db.close(); throw error; }
-  const codexApi = registerCodexApi({ app, db, dataDir, vaultStore, libraryId, documentOr404,
+  const ai = readScope('ai');
+  const codexApi = registerCodexApi({ app: ai.reader, db, dataDir, vaultStore, libraryId,
+    documentOr404: ai.readingDocument,
     verifyDocument: doc => verifyDiscussionPdf(doc, documentPdfPath(doc), HttpError),
     HttpError, objectBody, uuidValue, options: codexOptions });
   registerLibraryApi({ app, db, documentOr404, serializeDocument, transaction, HttpError, objectBody });
-  registerBookmarksApi({ app, db, documentOr404, transaction, HttpError, objectBody, uuidValue, pageValue });
-  registerKnowledgeExport({ app, vaultStore, answerForExport: codexApi.answerForExport, documentOr404, HttpError, objectBody, stringValue, uuidValue, pageValue, rectanglesValue });
+  registerBookmarksApi({ app, reader, readingDocument, db, documentOr404, transaction, HttpError, objectBody, uuidValue, pageValue });
+  registerKnowledgeExport({ app, reader, readingDocument, vaultStore, answerForExport: codexApi.answerForExport, documentOr404, HttpError, objectBody, stringValue, uuidValue, pageValue, rectanglesValue });
   const translationApi = registerTranslationApi({ app, dataDir, HttpError, options: translationOptions });
 
-  app.get('/api/health', (_req, res) => res.json({ ok: true }));
+  scoped.get('/api/health', (_req, res) => res.json({ ok: true }));
   app.get('/api/storage', (_req,res) => res.json({ mode: vaultStore ? 'vault' : 'library',
     vaultName: vaultConfig ? path.basename(vaultConfig.vaultDir) : null, subdir: vaultConfig?.vaultSubdir || null,
     documentCount: db.prepare('SELECT COUNT(*) AS count FROM documents').get().count + (vaultIndex?.unavailableDocuments().length ?? 0) }));
-  app.post('/api/storage/refresh', async (_req,res) => { if (vaultIndex) await vaultIndex.refresh(); res.json({ ok: true }); });
-  app.get('/api/vault/pdfs', (_req, res) => {
+  scoped.post('/api/storage/refresh', async (_req,res) => { if (vaultIndex) await vaultIndex.refresh(); res.json({ ok: true }); });
+  // Inventory must not parse or automatically index PDF bodies.
+  scoped.get('/api/vault/pdfs', (_req, res) => {
     if (!vaultStore) throw new HttpError(400, '当前使用独立文献库，请先连接 Obsidian 仓库。');
     const inventory = listVaultPdfs({ vaultDir: vaultStore.vaultDir, documents: vaultIndex.pdfReferences() });
     const issues = vaultIndex.pdfIssues();
@@ -615,9 +640,9 @@ export function createApp({ dataDir, vaultDir = process.env.PAPERDESK_VAULT_DIR,
     res.status(result.duplicate ? 200 : 201).json(result);
   });
 
-  app.get('/api/documents/:id', (req, res) => {
+  reader.get('/api/documents/:id', async (req, res) => {
     expectedLibrary(req.query.expectedLibraryId);
-    const doc = documentOr404(req.params.id);
+    const doc = await readingDocument(req.params.id);
     if (Object.hasOwn(req.query, 'expectedPdfSha256')) {
       if (!req.query.expectedLibraryId) throw new HttpError(400, '核对 PDF 来源时必须同时提供文献库身份。');
       revisionValue(req.query.expectedPdfSha256, HttpError);
@@ -626,8 +651,8 @@ export function createApp({ dataDir, vaultDir = process.env.PAPERDESK_VAULT_DIR,
     }
     res.json({ document: serializeDocument(doc), annotations: findAnnotations.all(req.params.id).map(serializeAnnotation) });
   });
-  app.get('/api/documents/:id/file', (req, res, next) => {
-    const doc = documentOr404(req.params.id);
+  reader.get('/api/documents/:id/file', async (req, res, next) => {
+    const doc = await readingDocument(req.params.id);
     res.type('application/pdf');
     res.setHeader('Content-Disposition', 'inline; filename="paper.pdf"');
     if (vaultStore) {
@@ -652,11 +677,11 @@ export function createApp({ dataDir, vaultDir = process.env.PAPERDESK_VAULT_DIR,
       next(new HttpError(500, '暂时无法读取原始 PDF，请检查数据目录权限和文件状态后重试。'));
     });
   });
-  app.get('/api/documents/:id/toc', async (req, res) => {
-    res.json(await documentToc(documentOr404(req.params.id)));
+  reader.get('/api/documents/:id/toc', async (req, res) => {
+    res.json(await documentToc(await readingDocument(req.params.id)));
   });
-  app.get('/api/documents/:id/reader-page', async (req, res) => {
-    const doc = documentOr404(req.params.id);
+  reader.get('/api/documents/:id/reader-page', async (req, res) => {
+    const doc = await readingDocument(req.params.id);
     try {
       const { page, width } = readerPageQuery(req.query, doc.page_count);
       const text = db.prepare('SELECT text FROM pages WHERE document_id = ? AND page = ?').get(doc.id, page)?.text ?? '';
@@ -668,7 +693,7 @@ export function createApp({ dataDir, vaultDir = process.env.PAPERDESK_VAULT_DIR,
       throw error;
     }
   });
-  app.patch('/api/documents/:id', (req, res) => {
+  scoped.patch('/api/documents/:id', async (req, res) => {
     const body = objectBody(req.body, ['title', 'notesZh', 'notesEn', 'lastPage', 'expectedNotesRevision', 'positionWriterId', 'positionSequence', 'expectedLibraryId']);
     expectedLibrary(body.expectedLibraryId);
     if (Object.hasOwn(body, 'expectedNotesRevision')) revisionValue(body.expectedNotesRevision, HttpError);
@@ -681,7 +706,9 @@ export function createApp({ dataDir, vaultDir = process.env.PAPERDESK_VAULT_DIR,
       writerId = uuidValue(body.positionWriterId, '阅读窗口');
       sequence = positionSequenceValue(body.positionSequence);
     }
-    const document = transaction(() => {
+    const localPosition = vaultIndex && sequencedPosition && !useFull('position');
+    if (vaultIndex && !localPosition) await vaultIndex.refresh();
+    const write = () => {
       const doc = documentOr404(req.params.id);
       if (!Object.keys(body).some(key => !['expectedNotesRevision', 'expectedLibraryId'].includes(key))) return serializeDocument(doc);
       const changesNotes = Object.hasOwn(body, 'notesZh') || Object.hasOwn(body, 'notesEn');
@@ -705,7 +732,9 @@ export function createApp({ dataDir, vaultDir = process.env.PAPERDESK_VAULT_DIR,
       const lastPage = Object.hasOwn(body, 'lastPage') ? pageValue(body.lastPage, doc.page_count) : doc.last_page;
       if (sequencedPosition) {
         const now = Date.now();
-        db.prepare('DELETE FROM reading_position_writers WHERE updated_at <= ?').run(now - RETRY_RETENTION_MS);
+        const cutoff = now - RETRY_RETENTION_MS;
+        if (localPosition) db.prepare('DELETE FROM reading_position_writers WHERE document_id = ? AND updated_at <= ?').run(doc.id, cutoff);
+        else db.prepare('DELETE FROM reading_position_writers WHERE updated_at <= ?').run(cutoff);
         const writer = db.prepare('SELECT sequence, page FROM reading_position_writers WHERE document_id = ? AND writer_id = ?').get(doc.id, writerId);
         if (writer && sequence <= writer.sequence) {
           if (sequence === writer.sequence && lastPage !== writer.page) throw new HttpError(409, '同一阅读位置序号不能用于不同页码。');
@@ -713,7 +742,7 @@ export function createApp({ dataDir, vaultDir = process.env.PAPERDESK_VAULT_DIR,
           positionReplayed = !positionStale;
           return serializeDocument(doc);
         }
-        if (!writer && db.prepare('SELECT COUNT(*) AS count FROM reading_position_writers').get().count >= MAX_RETRY_RECORDS) {
+        if (!writer && db.prepare('SELECT COUNT(*) AS count FROM reading_position_writers WHERE updated_at > ?').get(cutoff).count >= MAX_RETRY_RECORDS) {
           throw new HttpError(429, '阅读位置保护记录已达到上限，请稍后重试；本次位置未保存。');
         }
         db.prepare(`INSERT INTO reading_position_writers(document_id, writer_id, sequence, page, updated_at) VALUES (?, ?, ?, ?, ?)
@@ -723,7 +752,8 @@ export function createApp({ dataDir, vaultDir = process.env.PAPERDESK_VAULT_DIR,
       db.prepare('UPDATE documents SET title = ?, notes_zh = ?, notes_en = ?, last_page = ?, updated_at = ? WHERE id = ?')
         .run(title, zh, en, lastPage, new Date().toISOString(), doc.id);
       return serializeDocument(findDocument.get(doc.id));
-    });
+    };
+    const document = localPosition ? await vaultIndex.positionTransaction(req.params.id, write) : transaction(write);
     res.json(sequencedPosition ? { document, positionStale, positionReplayed } : { document });
   });
   app.post('/api/documents/:id/annotations', (req, res) => {

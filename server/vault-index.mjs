@@ -11,7 +11,7 @@ export function createVaultIndex({ db, store, parsePdf, dataDir, HttpError }) {
   const tokens = new Map();
   const pdfSources = new Map();
   let unavailable = new Map();
-  let libraryToken = null;
+  let libraryToken = null, directories;
   // This local marker carries no library contents. It distinguishes an empty
   // established vault with a removed Library.md from a genuinely new vault.
   const establishedMarker = path.join(dataDir, 'vault-library-established');
@@ -100,6 +100,30 @@ export function createVaultIndex({ db, store, parsePdf, dataDir, HttpError }) {
   const sourcePath = record => record.pdfSource?.path
     || path.relative(store.vaultDir, path.join(store.pdfDir, `${record.document.id}.pdf`)).split(path.sep).join('/');
 
+  // A scoped read is valid only for an already projected source. Let the full
+  // refresh handle discovery, changed PDF/page identities and cross-note keys.
+  function syncDocument(id) {
+    if (!tokens.has(id) || unavailable.has(id) || store.directoryIdentity() !== directories) return null;
+    const library = readLibrary();
+    if (library.token !== libraryToken) return null;
+    const record = store.readDocument(id, { allowUnavailablePdf: true });
+    if (!record || record.pdfIssue) return null;
+    if (record.token !== tokens.get(id)) {
+      // Plain Obsidian edits affect only the Markdown body. Changes to generated
+      // metadata still go through cross-document validation before projection.
+      const cached = snapshot(id);
+      if (!cached.document) return null;
+      cached.document.notes_zh = record.document.notes_zh;
+      if (comparable(record) !== comparable(cached)) return null;
+      db.prepare('UPDATE documents SET notes_zh = ? WHERE id = ?').run(record.document.notes_zh, id);
+      tokens.set(id, record.token);
+    }
+    return { all: [record], library };
+  }
+  async function refreshDocument(id) {
+    while (pendingRefresh) await pendingRefresh;
+    if (!syncDocument(id)) await refresh();
+  }
   function syncKnown() {
     if (insideTransaction) return;
     const library = readLibrary();
@@ -124,6 +148,7 @@ export function createVaultIndex({ db, store, parsePdf, dataDir, HttpError }) {
       return refresh(prepared);
     }
     pendingRefresh = (async () => {
+      const identity = store.directoryIdentity();
       const library = readLibrary();
       const all = records();
       const parsed = new Map();
@@ -152,6 +177,7 @@ export function createVaultIndex({ db, store, parsePdf, dataDir, HttpError }) {
       db.exec('BEGIN IMMEDIATE');
       try {
         const projectedLibrary = readLibrary();
+        if (identity !== store.directoryIdentity()) throw new HttpError(409, '知识库目录在刷新期间发生替换，请重新核对。');
         hideUnavailable();
         applyLibrary(projectedLibrary.state);
         for (const record of latest) {
@@ -167,15 +193,26 @@ export function createVaultIndex({ db, store, parsePdf, dataDir, HttpError }) {
             pdf.pages.forEach((text,index) => insert.run(record.document.id,index+1,text));
           }
         }
-        db.exec('COMMIT'); libraryToken = projectedLibrary.token;
+        db.exec('COMMIT'); libraryToken = projectedLibrary.token; directories = identity;
       } catch (error) { db.exec('ROLLBACK'); tokens.clear(); throw error; }
     })().finally(() => { pendingRefresh = undefined; });
     return pendingRefresh;
   }
+  // Only a sequenced page write may use this path. Project and commit in
+  // the same synchronous turn so its file token always covers the bytes used.
+  async function positionTransaction(id, work) {
+    while (pendingRefresh) await pendingRefresh;
+    const current = syncDocument(id);
+    if (current) return commit(work, current, id);
+    await refresh();
+    return transaction(work);
+  }
   function transaction(work) {
+    return commit(work, syncKnown());
+  }
+  function commit(work, baseline, positionId) {
     // Use exactly the bytes projected into SQLite. Re-reading only a token here
     // would authorize overwriting an external edit not seen by the version check.
-    const baseline = syncKnown();
     const before = new Map(baseline.all.map(record => [record.document.id,record]));
     const previousLibrary = baseline.library;
     const written = [];
@@ -183,11 +220,12 @@ export function createVaultIndex({ db, store, parsePdf, dataDir, HttpError }) {
     db.exec('BEGIN IMMEDIATE'); insideTransaction = true;
     try {
       const result = work();
-      const changes = allDocuments().map(doc => snapshot(doc.id)).filter(record => !before.has(record.document.id)
+      const ids = positionId ? [positionId] : allDocuments().map(doc => doc.id);
+      const changes = ids.map(snapshot).filter(record => !before.has(record.document.id)
         || comparable(record) !== comparable(before.get(record.document.id)));
       proposedChanges = changes;
-      const nextLibrary = libraryState();
-      for (const { document } of unavailable.values()) validateDocumentFolder(document);
+      const nextLibrary = positionId ? previousLibrary.state : libraryState();
+      if (!positionId) for (const { document } of unavailable.values()) validateDocumentFolder(document);
       if (changes.length || JSON.stringify(nextLibrary) !== JSON.stringify(previousLibrary.state)) {
         const recovery = path.join(dataDir, 'recoveries'); mkdirSync(recovery, { recursive: true, mode: 0o700 });
         writeFileSync(path.join(recovery, `${randomUUID()}.json`), JSON.stringify({ before: changes.map(record => before.get(record.document.id)).filter(Boolean), library: previousLibrary, proposed: changes, proposedLibrary: nextLibrary }), { flag: 'wx', mode: 0o600 });
@@ -249,7 +287,7 @@ export function createVaultIndex({ db, store, parsePdf, dataDir, HttpError }) {
       throw error;
     }
   }
-  return { refresh, syncKnown, transaction, snapshot, settle: () => pendingRefresh || Promise.resolve(), get insideTransaction() { return insideTransaction; },
+  return { refresh, refreshDocument, syncKnown, transaction, positionTransaction, snapshot, settle: () => pendingRefresh || Promise.resolve(), get insideTransaction() { return insideTransaction; },
     async initialize() {
       const library = readLibrary();
       if (library.token === null) { store.writeLibrary(library.state,null); markEstablished(); }

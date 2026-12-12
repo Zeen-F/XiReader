@@ -314,11 +314,11 @@ export function registerCodexApi({
         rpc,
         cwd,
         state,
-        readPages: (args, binding) =>
+        readPages: async (args, binding) =>
           readBoundedDocumentPages({
             arguments: args,
             binding,
-            document: documentOr404(doc.id),
+            document: await documentOr404(doc.id),
             verifyDocument,
             readPage: (number) =>
               db.prepare('SELECT text FROM pages WHERE document_id=? AND page=?').get(doc.id, number)
@@ -361,8 +361,8 @@ export function registerCodexApi({
 
   const base = '/api/documents/:id/codex';
 
-  app.get(`${base}/sessions`, (req, res) => {
-    const doc = getDoc(req, req.query);
+  app.get(`${base}/sessions`, async (req, res) => {
+    const doc = await getDoc(req, req.query);
     res.json({
       sessions: load(doc).sessions.map((s) => ({
         id: s.id,
@@ -375,9 +375,9 @@ export function registerCodexApi({
     });
   });
 
-  app.post(`${base}/sessions`, (req, res) => {
+  app.post(`${base}/sessions`, async (req, res) => {
     const body = objectBody(req.body, ['libraryId', 'pdfSha256', 'ownerId', 'requestId', 'title']);
-    const doc = getDoc(req, body);
+    const doc = await getDoc(req, body);
     verifyDocument(doc);
     if (body.pdfSha256 !== doc.sha256) throw new HttpError(409, 'PDF 身份已变化。');
     const id = uuidValue(body.requestId, '请求');
@@ -404,14 +404,14 @@ export function registerCodexApi({
     res.status(201).json({ session: result });
   });
 
-  app.get(`${base}/sessions/:sessionId`, (req, res) => {
-    const doc = getDoc(req, req.query);
+  app.get(`${base}/sessions/:sessionId`, async (req, res) => {
+    const doc = await getDoc(req, req.query);
     res.json({ session: getSession(doc, req.params.sessionId) });
   });
 
   app.post(`${base}/context`, async (req, res) => {
     const body = objectBody(req.body, ['libraryId', 'capture']);
-    const doc = getDoc(req, body);
+    const doc = await getDoc(req, body);
     const context = await snapshot(doc, body.capture);
     for (const [key, value] of previews) {
       if (Date.now() - value.at > 300_000) previews.delete(key);
@@ -433,7 +433,7 @@ export function registerCodexApi({
       'engine',
     ]);
     const engine = resolveEngine(body.engine);
-    const doc = getDoc(req, body);
+    const doc = await getDoc(req, body);
     const saved = getSession(doc, req.params.sessionId);
     uuidValue(body.requestId, '发送请求');
 
@@ -671,7 +671,7 @@ export function registerCodexApi({
 
   app.post(`${base}/sessions/:sessionId/stop`, async (req, res) => {
     objectBody(req.body, ['libraryId']);
-    const doc = getDoc(req, req.body);
+    const doc = await getDoc(req, req.body);
     const saved = getSession(doc, req.params.sessionId);
     const activeAgy = antigravityActive.get(saved.id);
     if (activeAgy) {
@@ -692,7 +692,7 @@ export function registerCodexApi({
 
   app.post(`${base}/sessions/:sessionId/recover`, async (req, res) => {
     objectBody(req.body, ['libraryId']);
-    const doc = getDoc(req, req.body);
+    const doc = await getDoc(req, req.body);
     const saved = getSession(doc, req.params.sessionId);
     const hasUncertainAgy = saved.turns.some(
       (t) => t.status === 'uncertain' && (t.engine || DEFAULT_CLI_ENGINE) === 'antigravity-cli',
@@ -727,7 +727,7 @@ export function registerCodexApi({
 
   app.post(`${base}/sessions/:sessionId/deny`, async (req, res) => {
     objectBody(req.body, ['libraryId', 'approvalId']);
-    const doc = getDoc(req, req.body);
+    const doc = await getDoc(req, req.body);
     const saved = getSession(doc, req.params.sessionId);
     const value = live.get(saved.id);
     if (!value) throw new HttpError(409, '审批连接已断开，请恢复会话。');

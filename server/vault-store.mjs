@@ -403,7 +403,9 @@ export function createVaultStore({ vaultDir, subdir = 'Paperdesk', recoveryDir }
         try {
           record.pdfPath = guard(() => verifyPdf(state.document, state.pdfSource));
         } catch (error) {
-          if (!allowUnavailablePdf) throw error;
+          // An indeterminate I/O failure must not evict the last good index.
+          if (!allowUnavailablePdf || error.code === 'VAULT_FILE_CONFLICT' ||
+              (error.cause && error.cause.code !== 'ENOENT')) throw error;
           record.pdfIssue = { message: error.message, candidate: error.candidate };
         }
         return record;
@@ -636,6 +638,14 @@ export function createVaultStore({ vaultDir, subdir = 'Paperdesk', recoveryDir }
         }
       });
     }
+    // File changes within Notes are intentionally checked on demand. Replacing
+    // a directory itself invalidates the projection even if Library.md matches.
+    function directoryIdentity() {
+      return guard(() => [canonical, rootDir, notesDir].map(dir => {
+        const stat = checkedPath(canonical, dir, { directory: true });
+        return `${stat.dev}:${stat.ino}`;
+      }).join('/'));
+    }
     function readAll(options) {
       return guard(() => {
         checkedPath(canonical, notesDir, { directory: true });
@@ -725,7 +735,7 @@ export function createVaultStore({ vaultDir, subdir = 'Paperdesk', recoveryDir }
         return saved;
       });
     }
-    return { vaultDir: canonical, rootDir, pdfDir, notePath, pdfPath, readAll, readDocument, readPdfSnapshot,
+    return { vaultDir: canonical, rootDir, pdfDir, notePath, pdfPath, directoryIdentity, readAll, readDocument, readPdfSnapshot,
       writeDocument, writeConflict, readLibrary, writeLibrary, importPdf, discardImportedPdf, discardNewDocument,
       readDiscussions, writeDiscussions, readCodexConversations, writeCodexConversations,
       inspectPdfSource: source => guard(() => ({ ...inspectPdf(sourcePath(source)), pdfSource: { ...source } })),

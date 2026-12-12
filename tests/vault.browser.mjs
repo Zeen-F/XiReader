@@ -203,6 +203,17 @@ export async function vaultWorkflow({context,root,onPreview}) {
     await editor.fill('Paperdesk 初始理解');await page.getByRole('button',{name:'保存',exact:true}).click();
     await expect(page.locator('.save-row [role="status"]')).toHaveText('已保存到 Obsidian 仓库');
     await mkdir(path.dirname(path.join(vaultDir,freshRelative)),{recursive:true});await writeFile(path.join(vaultDir,freshRelative),freshBytes);
+    await page.getByRole('button',{name:'收起文献栏',exact:true}).click();
+    await expect(page.getByRole('button',{name:'展开文献栏',exact:true})).toBeVisible();
+    let hiddenRefreshes = 0;
+    const countInventory = request => { if (request.url() === `${base}/api/vault/pdfs`) hiddenRefreshes++; };
+    page.on('request', countInventory);
+    await page.evaluate(async () => { window.dispatchEvent(new Event('focus')); await fetch('/api/health'); });
+    page.off('request', countInventory);
+    assert.equal(hiddenRefreshes,0,'no background inventory when focus returns to a hidden library');
+    const reopenedInventory=page.waitForResponse(response=>response.url()===`${base}/api/vault/pdfs`&&response.request().method()==='GET');
+    await page.getByRole('button',{name:'展开文献栏',exact:true}).click();
+    await reopenedInventory;
     const discovered=page.waitForResponse(response=>response.url()===`${base}/api/vault/pdfs`&&response.request().method()==='GET');
     await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await discovered;
     await folderButton('新发现').click();

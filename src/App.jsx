@@ -15,6 +15,7 @@ import VaultPdfPicker from './VaultPdfPicker.jsx';
 import AnnotationCard from './AnnotationCard.jsx';
 import { canRetryAnnotationAttempt, createAnnotationDraftStore } from './annotation-drafts.mjs';
 import { createReadingPositionQueue, installReadingPositionLifecycle } from './reading-position.js';
+import { backgroundPolling } from './use-panel-poll.js';
 import Translation from './Translation.jsx';
 import LibraryPanel from './Library.jsx';
 import { DOCUMENT_DRAG_TYPE } from '../shared/library.mjs';
@@ -85,7 +86,14 @@ export default function App() {
     if(!libraryIdentityPromise.current)libraryIdentityPromise.current=api('/plugin/status').then(status=>{
       drafts.setLibrary(status.libraryId);
       readingPositionRef.current=createReadingPositionQueue({scope:status.libraryId,
-        save:(id,lastPage,{positionWriterId,positionSequence,keepalive})=>api(`/documents/${encodeURIComponent(id)}`,{method:'PATCH',body:JSON.stringify({lastPage,positionWriterId,positionSequence}),keepalive}),
+        save:async(id,lastPage,{positionWriterId,positionSequence,keepalive})=>{
+          const signal=AbortSignal.timeout(10_000);
+          const result=await api(`/documents/${encodeURIComponent(id)}`,{method:'PATCH',signal,keepalive,
+            body:JSON.stringify({lastPage,positionWriterId,positionSequence,expectedLibraryId:status.libraryId})});
+          signal.throwIfAborted();
+          if(result.document?.id!==id)throw new Error('未能确认保存结果，已保留当前阅读位置。');
+          return result;
+        },
         onError:error=>notify(`阅读位置未保存：${error.message}`),
         onStorageError:()=>notify('浏览器无法暂存阅读位置。请保持页面打开，等待位置保存成功后再关闭。'),
       });
@@ -139,9 +147,7 @@ export default function App() {
     vaultMounted.current=true;
     if(!vaultMode)return;
     void refreshVaultPdfs().catch(()=>{});
-    const backgroundRefresh=()=>{if(window.document.visibilityState!=='hidden'&&!desktopBusy.current&&!vaultActionRef.current&&!vaultInventoryController.current)void refreshVaultPdfs().catch(()=>{});};
-    const timer=setInterval(backgroundRefresh,30000);window.addEventListener('focus',backgroundRefresh);
-    return()=>{vaultMounted.current=false;++vaultInventorySequence.current;vaultInventoryController.current?.abort();vaultInventoryController.current=null;clearInterval(timer);window.removeEventListener('focus',backgroundRefresh);};
+    return()=>{vaultMounted.current=false;++vaultInventorySequence.current;vaultInventoryController.current?.abort();vaultInventoryController.current=null;};
   },[vaultMode,refreshVaultPdfs]);
   const refreshStorage=async()=>{const data=await api('/storage');setStorage(data);return data;};
   useEffect(()=>{void refreshStorage().catch(error=>setStorageError(error.message));},[]);
@@ -275,6 +281,20 @@ export default function App() {
   const focusLibrarySearch=()=>{setReadingFocus(false);setTocOpen(false);setActiveAuxiliary('library');if(window.document.getElementById('library-panel')?.classList.contains('collapsed')){librarySearchPending.current=true;setShowLibrary(true);}else window.document.getElementById('library-search')?.focus();};
   useEffect(()=>{try{localStorage.setItem('paperdesk-library-collapsed',String(!showLibrary));}catch{}if(showLibrary&&!readingFocus&&librarySearchPending.current){librarySearchPending.current=false;window.document.getElementById('library-search')?.focus();}},[showLibrary,readingFocus,activeAuxiliary]);
   const visiblePanels=workspacePanels({library:showLibrary,notes:Boolean(current)&&showNotes,navigation:Boolean(current)&&tocOpen},{focused:readingFocus,width:viewportWidth,active:activeAuxiliary});
+  // Listing PDFs walks every vault directory, including folders unrelated to
+  // reading. Discover new files on opening the library or returning to it.
+  useEffect(()=>{
+    if(!vaultMode||(!visiblePanels.library&&!backgroundPolling))return;
+    const discover=()=>{
+      if(window.document.visibilityState!=='hidden'&&!desktopBusy.current&&!vaultActionRef.current&&!vaultInventoryController.current){
+        void refreshVaultPdfs().catch(()=>{});
+      }
+    };
+    if(!backgroundPolling)discover();
+    const timer=backgroundPolling?setInterval(discover,30000):undefined;
+    window.addEventListener('focus',discover);
+    return()=>{clearInterval(timer);window.removeEventListener('focus',discover);};
+  },[vaultMode,visiblePanels.library,refreshVaultPdfs]);
   const toggleLibrary=()=>{setActiveAuxiliary(visiblePanels.library?'none':'library');if(visiblePanels.library){setShowLibrary(false);requestAnimationFrame(()=>window.document.querySelector('.library-toggle')?.focus());}else{setReadingFocus(false);setShowLibrary(true);setTocOpen(false);}};
   // Heartbeats and completed saves carry the revision they started from. A
   // delayed response must not roll a newer save (or a different book) backward.
@@ -563,7 +583,7 @@ export default function App() {
             <button className="icon-button small" aria-label="关闭阅读工作区" onClick={toggleNotes}><X size={15}/></button>
           </div>
           <div id="content-notes" role="tabpanel" aria-labelledby="tab-notes" hidden={tab!=='notes'} className={tab==='notes'?'panel-content':'panel-content invisible'}>{libraryId?<Notes key={`${libraryId}:${current.id}`} libraryId={libraryId} ref={notesRef} document={current} onSaved={savedDoc} onError={notify} onDirtyChange={notesDirtyChanged} storageMode={storage?.mode} onOpenCodexSource={openCodexSource}/>:<p className="panel-loading" role="status">正在核对资料库身份；确认前笔记只读。</p>}</div>
-          <div id="content-codex" role="tabpanel" aria-labelledby="tab-codex" hidden={tab!=='codex'} className={tab==='codex'?'panel-content thread-panel-content':'panel-content invisible'}>{libraryId&&<CodexChat active={tab==='codex'} key={`${libraryId}:${current.id}`} libraryId={libraryId} document={current} page={page} selection={selection} annotation={chatAnnotation?{...annotations.find(a=>a.id===chatAnnotation.id),focusRequest:chatAnnotation.focusRequest}:null} target={chatTarget} onSaveAnswer={saveCodexAnswer} onSendAnswerToKnowledge={sendCodexToKnowledge} vaultMode={vaultMode} readingSnapshotRef={readingSnapshotRef} onStateChange={chatStateChanged}/>}</div>
+          <div id="content-codex" role="tabpanel" aria-labelledby="tab-codex" hidden={tab!=='codex'} className={tab==='codex'?'panel-content thread-panel-content':'panel-content invisible'}>{libraryId&&<CodexChat active={tab==='codex'&&visiblePanels.notes&&!opening} key={`${libraryId}:${current.id}`} libraryId={libraryId} document={current} page={page} selection={selection} annotation={chatAnnotation?{...annotations.find(a=>a.id===chatAnnotation.id),focusRequest:chatAnnotation.focusRequest}:null} target={chatTarget} onSaveAnswer={saveCodexAnswer} onSendAnswerToKnowledge={sendCodexToKnowledge} vaultMode={vaultMode} readingSnapshotRef={readingSnapshotRef} onStateChange={chatStateChanged}/>}</div>
           {tab==='annotations'&&(()=>{
             const filteredAnnotations=annotations.filter(a=>(annFilter==='all'||(annFilter==='page'?a.page===page:a.kind==='region'))&&(annColor==='all'||a.color===annColor)).sort((a,b)=>a.page-b.page||a.createdAt.localeCompare(b.createdAt));
             return <div id="content-annotations" role="tabpanel" aria-labelledby="tab-annotations" className="annotations-body">
