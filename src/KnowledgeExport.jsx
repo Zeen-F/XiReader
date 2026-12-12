@@ -39,7 +39,7 @@ export default function KnowledgeExport({ draft, onClose, notify }) {
     try {
       await api(answer ? '/integrations/knowledge/answer' : '/integrations/knowledge/export', { method: 'POST', body: JSON.stringify(payload) });
       onClose();
-      notify(answer ? '已保存 AI 解读，等待萃思接收和审核。' : '已发送到知识库；工作台打开后会自动接收。', 'success');
+      notify('已导出，等待接收。可在萃思收集箱确认。', 'success');
     } catch (e) { setError(e.message); }
     finally { lock.current = false; setBusy(false); }
   };
@@ -56,7 +56,7 @@ export default function KnowledgeExport({ draft, onClose, notify }) {
     <div className="modal-backdrop" onPointerDown={e => e.stopPropagation()} onKeyDown={onKeyDown}>
       <section className="annotation-modal" role="dialog" aria-modal="true" aria-label="发送到知识库">
         <div className="modal-heading">
-          {answer ? <h2>收藏 AI 解读 <small>{original?.saved?'已收藏':'待审核'}</small></h2>
+          {answer ? <h2>收藏 AI 解读 <small>{original?.saved?'已导出，等待接收':'预览'}</small></h2>
             : <h2>留给下一次理解 <small>第 {draft.page} 页</small></h2>}
           <button disabled={busy} onClick={onClose}>{original?.saved?'关闭':'放弃本次发送'}</button>
         </div>
@@ -71,7 +71,7 @@ export default function KnowledgeExport({ draft, onClose, notify }) {
         <textarea id="knowledge-comment" autoFocus value={comment} disabled={busy || Boolean(attempt) || (Boolean(answer) && (!original || original.saved))} maxLength={20000} onChange={e => setComment(e.target.value)} />
         {error && <p className="inline-error" role="alert">{error} {attempt && '可按原内容重试，请求标识保持不变。'}</p>}
         <div className="modal-footer">
-          <p>{answer?'仅保存原回答、本轮参考和附言，不会再次调用 AI。':'保留原图和来源，不会调用 AI。'}</p>
+          <p>{original?.saved?'接收和审核状态请在萃思收集箱查看。':answer?'仅保存原回答、本轮参考和附言，不会再次调用 AI。':'保留原图和来源，不会调用 AI。'}</p>
           {!original?.saved && <button className="primary-button" disabled={busy || (Boolean(answer) && !original)} onClick={send}>{busy ? '正在保存…' : attempt ? '重试发送' : '发送到知识库'}</button>}
         </div>
       </section>

@@ -70,6 +70,9 @@ export function registerKnowledgeExport({ app, vaultStore, answerForExport, docu
   const answer = (commit) => (req, res) => {
     requireVault();
     if (process.env.XIREADER_DISABLE_ANSWER_EXPORT === '1') throw new HttpError(409, '独立回答收藏已暂停。');
+    if (typeof answerForExport !== 'function') {
+      throw new HttpError(409, '当前 AI 组件不支持导出回答。原对话已保留，升级组件后可重试。');
+    }
     const body = objectBody(req.body, ['documentId','sessionId','turnRequestId','itemId',
       ...(commit ? ['previewHash','comment'] : [])]);
     const doc = documentOr404(uuidValue(body.documentId,'文献'));

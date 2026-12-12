@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtemp,mkdir,readFile,writeFile,rm } from 'node:fs/promises';
+import { mkdtemp,mkdir,readFile,writeFile,rm,rename,readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {createApp} from '../server/app.mjs';
@@ -120,6 +120,33 @@ test('a warm Codex turn skips capability discovery, explicit checks refresh and 
  assert.equal(calls('turn/start'),1);
 });
 
+
+test('an intent without a manifest waits across restart and requires the originally approved content',async t=>{
+ const f=await fixture(t,true),doc=await f.upload(),session=await f.create(doc);
+ const body=await f.send(doc,session);
+ const run=await f.json(`${f.base(doc)}/sessions/${session.id}/turns`,'POST',body);
+ f.mock.finish(run.session.threadId,'Saved with consent');
+ const ref={documentId:doc.id,sessionId:session.id,turnRequestId:body.requestId,itemId:'a'};
+ const endpoint='/integrations/knowledge/answer';
+ const preview=()=>f.json(endpoint+'/preview','POST',ref);
+ const {previewHash}=await preview();
+ const payload={...ref,previewHash,comment:'Original comment'};
+ const saved=await f.json(endpoint,'POST',payload,201);
+ const folder=path.join(f.vaultDir,saved.relativePath),file=path.join(folder,'manifest.json');
+ const original=await readFile(file);
+ await f.stop();
+ // Simulate interrupted sync after the durable intent but before publication.
+ await rename(file,path.join(f.root,'delayed.json'));
+ await f.start();
+ assert.equal((await preview()).saved,false);
+ await f.json(endpoint,'POST',{...payload,comment:'Changed'},409);
+ assert.deepEqual(await readdir(folder),['.request.json']);
+ const retried=await f.json(endpoint,'POST',payload,201);
+ assert.equal(retried.id,saved.id);
+ assert.deepEqual(await readFile(file),original);
+ assert.equal((await preview()).saved,true);
+ assert.equal(f.mock.calls.filter(c=>c.method==='turn/start').length,1);
+});
 
 test('only the complete immutable answer travels, retries after restart deduplicate by original turn',async t=>{
  const f=await fixture(t,true),d=await f.upload(),s=await f.create(d);

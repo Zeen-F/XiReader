@@ -76,6 +76,7 @@ API 与浏览器测试使用自有临时文献库和随机端口，不连接常�
 
 - `node scripts/test-isolated.mjs --test tests/codex-api.test.mjs tests/codex-runtime.test.mjs tests/antigravity-cli.test.mjs` 在独立合成库验证连接复用、强制重检、账号变更、工具隔离、恢复及原轮次导出。耗时样例给两个发现请求各注入 60 毫秒延迟，断言调用次数，避免将绝对耗时作为跨设备通过标准。
 - 构建后用 `node scripts/test-isolated.mjs scripts/test-codex-chat.mjs` 验证输入、发送、流式显示、停止和切换会话。两端构建完成后，在萃思仓库运行 `npm run test:answer-exchange -- <XiReader 源码目录>` 验证翻页收藏、丢回执重试、关闭后重开与收件结果。
+- 在含历史提交的萃思源码仓库运行 `npm run test:exchange-recovery -- <XiReader 源码目录>`。用 Git 中的 XiReader `f0a9dee`、萃思 `28f65f7`、萃思复核版本 `b4f7e99` 和两端当前服务演练混合版本、离线导入、重启、回退与重新升级。单独回退 AI 组件时，检查停止、会话隔离和未完成的写入不会重放。全部使用合成资料，详见萃思 `docs/implementation.md` 第一阶段 1.8 记录。
 - 2026-12-12 在临时空配置、无继承服务的本机 CLI 上，对照 `901e096` 各运行三次。隔离进程启动至工具清单核验完成的中位数由 250 ms 降至 96 ms。未访问用户会话或发起模型轮次。此数据不覆盖网络、账号登录、继承服务或首字生成。
 
 ## 目录与数据纪律
