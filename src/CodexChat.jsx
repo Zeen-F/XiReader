@@ -6,6 +6,7 @@ import CodexContextTray from './CodexContextTray.jsx';
 import CodexConnection, { useCodexConnection } from './CodexConnection.jsx';
 import { backgroundPolling, usePanelPoll } from './use-panel-poll.js';
 import CodexMarkdown from './codex-markdown.jsx';
+import { answerParagraphs } from './note-sections.mjs';
 import {
   CLI_ENGINES,
   DEFAULT_CLI_ENGINE,
@@ -47,6 +48,7 @@ function Composer({
   const [allowRead, setAllowRead] = useState(false);
   const [includeSelection, setIncludeSelection] = useState(initialSelectionIncluded);
   const [saveReview, setSaveReview] = useState(null);
+  const selectedParts = React.useMemo(() => new Set(saveReview?.indices), [saveReview?.indices]);
   const [savedMessage, setSavedMessage] = useState(null);
   const [notice, setNotice] = useState('');
   const [preview, setPreview] = useState(null);
@@ -89,7 +91,7 @@ function Composer({
     dialog.showModal();
     saveCancel.current?.focus();
     return () => { if (dialog.open) dialog.close(); };
-  }, [saveReview]);
+  }, [saveReview?.turn.requestId, saveReview?.target]);
 
   useEffect(() => {
     if (!savedMessage) return;
@@ -148,6 +150,11 @@ function Composer({
   useEffect(() => { if (!annotation?.id) setMode('follow'); }, [annotation?.id]);
   useEffect(() => { request.current = null; }, [modelSelection?.model, modelSelection?.effort, engine]);
 
+  const reviewNote = (turn, item) => {
+    const parts = answerParagraphs(item.text);
+    setSaveReview({ turn, item, target: 'notes', parts, indices: parts.map((_, i) => i) });
+  };
+
   const saveAnswer = async () => {
     if (lock.current || !saveReview) return;
     lock.current = true;
@@ -159,6 +166,9 @@ function Composer({
         requestId: saveReview.turn.requestId,
         itemId: saveReview.item.id,
         target: saveReview.target,
+        selection: saveReview.target === 'notes'
+          ? { original: saveReview.item.text, indices: saveReview.indices }
+          : undefined,
       });
       setSavedMessage({
         requestId: saveReview.turn.requestId,
@@ -334,7 +344,7 @@ function Composer({
               )}
               {completedAnswer(turn) && turn.items.slice(-1).map(item => (
                 <div className="codex-message-actions" key={item.id}>
-                  <button type="button" disabled={busy} onClick={() => setSaveReview({ turn, item, target: 'notes' })}>保存回答到笔记</button>
+                  <button type="button" disabled={busy} onClick={() => reviewNote(turn, item)}>保存回答到笔记</button>
                   {turn.snapshot.annotation && (
                     <button type="button" disabled={busy} onClick={() => setSaveReview({ turn, item, target: 'annotation' })}>保存到此批注</button>
                   )}
@@ -572,12 +582,36 @@ function Composer({
           }}
         >
           <h3>{saveReview.target === 'annotation' ? '追加到本轮原批注' : '追加到本篇笔记'}</h3>
-          <p>保留原内容；附上此消息来源。不会把旧手工记录伪装成模型回答。</p>
-          <textarea aria-label="待保存的真实回答" readOnly value={saveReview.item.text} />
+          {saveReview.target === 'notes' ? <>
+            <p>勾选想留下的段落。笔记会保留原对话入口。</p>
+            <section className="answer-picker" aria-label="选择回答段落">
+              {saveReview.parts.length > 1 && <header>
+                <span>已选 {saveReview.indices.length} / {saveReview.parts.length} 段</span>
+                <button type="button" disabled={busy} onClick={() => setSaveReview({ ...saveReview, indices: [0] })}>只留首段</button>
+                <button type="button" disabled={busy} onClick={() => setSaveReview({ ...saveReview,
+                  indices: saveReview.indices.length === saveReview.parts.length ? [] : saveReview.parts.map((_, i) => i),
+                })}>{saveReview.indices.length === saveReview.parts.length ? '清空' : '全选'}</button>
+              </header>}
+              <div className="answer-parts">
+                {saveReview.parts.map((part, index) => <label key={index}>
+                  <input type="checkbox" disabled={busy} checked={selectedParts.has(index)}
+                    aria-label={`第 ${index + 1} 段`} onChange={event => setSaveReview({ ...saveReview,
+                      indices: event.target.checked
+                        ? [...saveReview.indices, index].sort((a, b) => a - b)
+                        : saveReview.indices.filter(i => i !== index),
+                    })}/>
+                  <CodexMarkdown text={part}/>
+                </label>)}
+              </div>
+            </section>
+          </> : <>
+            <p>保留原评论，并附上这条回答的对话来源。</p>
+            <textarea aria-label="待保存的真实回答" readOnly value={saveReview.item.text} />
+          </>}
           {error && <p role="alert" className="inline-error">{error}</p>}
           <div>
             <button type="button" ref={saveCancel} disabled={busy} onClick={() => setSaveReview(null)}>取消保存</button>
-            <button type="button" disabled={busy} onClick={saveAnswer}>确认追加回答</button>
+            <button type="button" className="answer-accept" disabled={busy || saveReview.indices?.length === 0} onClick={saveAnswer}>确认追加回答</button>
           </div>
         </dialog>,
         window.document.body,

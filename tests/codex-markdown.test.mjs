@@ -41,10 +41,17 @@ test('CodexMarkdown parses headings, lists, code blocks, display/inline KaTeX ma
       '```spice',
       'Rc net1 net2 1.2k',
       '```',
+      '',
+      '---',
+      '',
+      '| **量** | 表达式 |',
+      '| :--- | ---: |',
+      '| 幅度 \\|A\\| | $A_v$ |',
+      '| <img src=x> | 待核对 |',
     ].join('\n');
 
     const blocks = parseCodexBlocks(md);
-    assert.deepEqual(blocks.map(b => b.type), ['heading', 'p', 'math', 'ul', 'code']);
+    assert.deepEqual(blocks.map(b => b.type), ['heading', 'p', 'math', 'ul', 'code', 'rule', 'table']);
 
     const html = renderToStaticMarkup(React.createElement(CodexMarkdown, { text: md }));
     assert.ok(html.includes('katex'), 'Expected KaTeX markup for inline and display math');
@@ -53,6 +60,9 @@ test('CodexMarkdown parses headings, lists, code blocks, display/inline KaTeX ma
     assert.ok(!html.includes('<script>alert(1)</script>'), 'Raw HTML tags must be escaped');
     assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), 'Escaped script tag text should remain readable');
     assert.ok(html.includes('Rc net1 net2 1.2k'), 'Fenced code block must preserve body');
+    assert.ok(html.includes('<hr') && html.includes('<th><strong>量</strong></th>'));
+    assert.ok(html.includes('<td>幅度 |A|</td>') && html.includes('<td>&lt;img src=x&gt;</td>'));
+    assert.ok(html.slice(html.indexOf('<table>')).includes('katex'));
   } finally {
     await vite.close();
   }

@@ -10,6 +10,6 @@ export function mockCodex(){
   if(method==='thread/read')return{thread:{id:params.threadId,turns:history.get(params.threadId)||[]}};return{};
  };
  rpc.respond=(id,result)=>calls.push({id,result});rpc.rejectRequest=id=>calls.push({id,rejected:true});
- const finish=(threadId,text='Synthetic streamed answer')=>{const turn=history.get(threadId).at(-1);turn.status='completed';turn.items=[{type:'agentMessage',id:'a',text}];rpc.emit('notification',{method:'item/agentMessage/delta',params:{threadId,turnId:turn.id,itemId:'a',delta:text}});rpc.emit('notification',{method:'turn/completed',params:{threadId,turn}});};
+ const finish=(threadId,text='Synthetic streamed answer',priorItems=[])=>{const turn=history.get(threadId).at(-1);turn.status='completed';turn.items=[...priorItems,{type:'agentMessage',id:'a',text}];rpc.emit('notification',{method:'item/agentMessage/delta',params:{threadId,turnId:turn.id,itemId:'a',delta:text}});rpc.emit('notification',{method:'turn/completed',params:{threadId,turn}});};
  return{rpc,calls,finish};
 }

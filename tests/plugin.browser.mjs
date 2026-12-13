@@ -101,6 +101,8 @@ export async function pluginWorkflow({ context, base }) {
     let stored = await getDoc(book.id);
     const addition = await json(`/documents/${book.id}/notes/append`, { text: '来自 Codex 的已核对补充。', page: 3, requestId: randomUUID(), expectedNotesRevision: stored.notesRevision });
     assert.equal(addition.status, 200);
+    await expect(page.locator('.note-reading .codex-md-heading')).toHaveText('第 3 页', { timeout: 10000 });
+    await page.locator('.note-modes').getByRole('button', { name: '编辑' }).click();
     await expect(editor).toHaveValue('### 第 3 页\n\n来自 Codex 的已核对补充。', { timeout: 10000 });
 
     // Hold the response after the first save reached the server. Returning to A

@@ -10,6 +10,8 @@ import {codexMessageSource} from '../shared/codex-message-source.mjs';
 import {cliEngineMeta} from '../shared/cli-engines.mjs';
 import CodexChat from './CodexChat.jsx';
 import Notes from './Notes.jsx';
+import { answerForNote } from './note-sections.mjs';
+import { completedAnswer } from '../shared/answer-export.mjs';
 import VaultSettings from './VaultSettings.jsx';
 import VaultPdfPicker from './VaultPdfPicker.jsx';
 import AnnotationCard from './AnnotationCard.jsx';
@@ -341,15 +343,19 @@ export default function App() {
   const jumpToAnnotation=annotation=>{if(!bookmarkNavigationAllowed())return;rememberNavigation({documentId:current.id,page:annotation.page,pdfSha256:current.pdfSha256,annotationId:annotation.id,find:''});setSelection(null);commitPage(annotation.page);setFocused(annotation.id);setSourceFocus(null);setFocusTick(t=>t+1);setFind('');if(window.matchMedia('(max-width:780px)').matches){setShowNotes(false);setTocOpen(false);}};
   const discussAnnotation=annotation=>{setChatAnnotation({...annotation,focusRequest:crypto.randomUUID()});setFocused(annotation.id);chooseTab('codex');};
   const openCodexSource=source=>{if(source.libraryId!==libraryId||source.documentId!==current?.id){notify('对话来源属于其他文献或资料库；未切换会话。');return;}try{assertDiscussionSafe();setChatTarget({...source,focusRequest:crypto.randomUUID()});chooseTab('codex');}catch(e){notify(e.message);}};
-  const saveCodexAnswer=async({sessionId,requestId,itemId,target})=>{
+  const saveCodexAnswer=async({sessionId,requestId,itemId,target,selection})=>{
     const docId=current?.id,lib=libraryId;if(!docId)throw new Error('文献已关闭。');
-    const result=await api(`/documents/${docId}/codex/sessions/${sessionId}?libraryId=${lib}`),turn=result.session.turns.find(t=>t.requestId===requestId),item=turn?.items.find(i=>i.id===itemId);
-    if(turn?.status!=='completed'||!item?.text)throw new Error('只能保存已完成的真实回答。');
+    const result=await api(`/documents/${docId}/codex/sessions/${sessionId}?libraryId=${lib}`),turn=result.session.turns.find(t=>t.requestId===requestId),item=completedAnswer(turn);
+    if(!item||item.id!==itemId)throw new Error('只能保存已完成的真实回答。');
     if(currentIdRef.current!==docId)throw new Error('当前文献已变化，未保存。');
     const source=codexMessageSource({libraryId:lib,documentId:docId,sessionId,requestId});
+    if(target==='notes'){
+      if(!notesRef.current)throw new Error('笔记尚未准备好。');
+      await notesRef.current.appendFromCodex(answerForNote(turn,itemId,selection,source),source);
+      return;
+    }
     const engineLabel=cliEngineMeta(turn.engine).label;
     const block=`${engineLabel} AI 解读 · PDF 第 ${turn.snapshot.page} 页（用户选择保存，请核对原文）\n\n${item.text}\n\n[查看原对话](${source})`;
-    if(target==='notes'){if(!notesRef.current)throw new Error('笔记尚未准备好。');await notesRef.current.appendFromCodex(block,source);return;}
     if(target!=='annotation'||!turn.snapshot.annotation)throw new Error('本轮没有关联批注，请保存到笔记或先针对批注提问。');
     const fresh=await api(`/documents/${docId}?expectedLibraryId=${lib}`),anchor=turn.snapshot.annotation,a=fresh.annotations.find(a=>a.id===anchor.id);
     if(!a||a.page!==anchor.page||a.kind!==anchor.kind||!a.quote.startsWith(anchor.quote))throw new Error('原批注已改变或删除，未保存。');
@@ -582,7 +588,7 @@ export default function App() {
             <div className="panel-tabs" role="tablist" aria-label="阅读工作区内容" onKeyDown={tabKeyboard}>{[['codex','AI',MessageSquare],['annotations','批注',Highlighter],['notes','笔记',Pencil]].map(([value,label,Icon])=><button key={value} id={`tab-${value}`} role="tab" aria-selected={tab===value} aria-controls={`content-${value}`} tabIndex={tab===value?0:-1} className={tab===value?'selected':''} onClick={()=>setTab(value)}><Icon size={13}/> {label}{value==='annotations'&&<span>{annotations.length}</span>}</button>)}</div>
             <button className="icon-button small" aria-label="关闭阅读工作区" onClick={toggleNotes}><X size={15}/></button>
           </div>
-          <div id="content-notes" role="tabpanel" aria-labelledby="tab-notes" hidden={tab!=='notes'} className={tab==='notes'?'panel-content':'panel-content invisible'}>{libraryId?<Notes key={`${libraryId}:${current.id}`} libraryId={libraryId} ref={notesRef} document={current} onSaved={savedDoc} onError={notify} onDirtyChange={notesDirtyChanged} storageMode={storage?.mode} onOpenCodexSource={openCodexSource}/>:<p className="panel-loading" role="status">正在核对资料库身份；确认前笔记只读。</p>}</div>
+          <div id="content-notes" role="tabpanel" aria-labelledby="tab-notes" hidden={tab!=='notes'} className={tab==='notes'?'panel-content':'panel-content invisible'}>{libraryId?<Notes key={`${libraryId}:${current.id}`} libraryId={libraryId} ref={notesRef} document={current} page={page} onJump={number=>{changePage(number);if(window.matchMedia('(max-width:780px)').matches)setShowNotes(false);}} onSaved={savedDoc} onError={notify} onDirtyChange={notesDirtyChanged} storageMode={storage?.mode} onOpenCodexSource={openCodexSource}/>:<p className="panel-loading" role="status">正在核对资料库身份；确认前笔记只读。</p>}</div>
           <div id="content-codex" role="tabpanel" aria-labelledby="tab-codex" hidden={tab!=='codex'} className={tab==='codex'?'panel-content thread-panel-content':'panel-content invisible'}>{libraryId&&<CodexChat active={tab==='codex'&&visiblePanels.notes&&!opening} key={`${libraryId}:${current.id}`} libraryId={libraryId} document={current} page={page} selection={selection} annotation={chatAnnotation?{...annotations.find(a=>a.id===chatAnnotation.id),focusRequest:chatAnnotation.focusRequest}:null} target={chatTarget} onSaveAnswer={saveCodexAnswer} onSendAnswerToKnowledge={sendCodexToKnowledge} vaultMode={vaultMode} readingSnapshotRef={readingSnapshotRef} onStateChange={chatStateChanged}/>}</div>
           {tab==='annotations'&&(()=>{
             const filteredAnnotations=annotations.filter(a=>(annFilter==='all'||(annFilter==='page'?a.page===page:a.kind==='region'))&&(annColor==='all'||a.color===annColor)).sort((a,b)=>a.page-b.page||a.createdAt.localeCompare(b.createdAt));

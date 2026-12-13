@@ -26,7 +26,9 @@ export async function readerUiRefinementWorkflow({ context, base, onPreview }) {
     await display.click(); await page.locator('.page-footer').click(); await expect(group).toBeHidden();
 
     const notes = page.getByRole('textbox', { name: '笔记', exact: true });
-    if (!await notes.isVisible()) await page.getByRole('button', { name: '展开笔记面板', exact: true }).click();
+    const expandNotes = page.getByRole('button', { name: '展开笔记面板', exact: true });
+    if (await expandNotes.isVisible()) await expandNotes.click();
+    await page.locator('.note-modes').getByRole('button', { name: '编辑' }).click();
     const initial = await notes.inputValue();
     const originalPreference = await page.evaluate(() => localStorage.getItem('paperdesk-library-collapsed'));
     await notes.fill(`${initial}\n\nSynthetic focus-mode draft`);

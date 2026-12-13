@@ -107,8 +107,25 @@ export function parseCodexBlocks(source) {
       continue;
     }
 
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      blocks.push({ type: 'rule' }); i++; continue;
+    }
+
+    // Markdown pipe tables stay horizontally scrollable in the reading pane.
+    if (line.includes('|') && lines[i + 1]?.includes('|')) {
+      const cells = row => row.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(s => s.trim().replace(/\\\|/g, '|'));
+      const headers = cells(line), separators = cells(lines[i + 1]);
+      if (headers.length === separators.length && separators.every(cell => /^:?-{3,}:?$/.test(cell))) {
+        i += 2;
+        const rows = [];
+        while (i < lines.length && lines[i].includes('|')) rows.push(cells(lines[i++]));
+        blocks.push({ type: 'table', headers, rows });
+        continue;
+      }
+    }
+
     // Headings
-    const heading = line.match(/^(#{1,4})\s+(.+)$/);
+    const heading = line.match(/^(#{1,6})\s+(.+)$/);
     if (heading) {
       blocks.push({ type: 'heading', level: heading[1].length, text: heading[2].trim() });
       i++;
@@ -153,7 +170,8 @@ export function parseCodexBlocks(source) {
     i++;
     while (i < lines.length && lines[i].trim()
       && !/^```/.test(lines[i])
-      && !/^(#{1,4})\s+/.test(lines[i])
+      && !/^(#{1,6})\s+/.test(lines[i])
+      && !/^(?:-{3,}|\*{3,}|_{3,})$/.test(lines[i].trim())
       && !/^\s*>\s?/.test(lines[i])
       && !/^\s*[-*+]\s+/.test(lines[i])
       && !/^\s*\d+\.\s+/.test(lines[i])
@@ -167,7 +185,7 @@ export function parseCodexBlocks(source) {
   return blocks;
 }
 
-export default function CodexMarkdown({ text }) {
+function CodexMarkdown({ text }) {
   const blocks = useMemo(() => parseCodexBlocks(text), [text]);
   return (
     <div className="codex-answer-body codex-markdown">
@@ -182,9 +200,18 @@ export default function CodexMarkdown({ text }) {
             ? <div key={key} className="codex-math-block" dangerouslySetInnerHTML={{ __html: html }} />
             : <pre key={key} className="codex-code-block"><code>{block.text}</code></pre>;
         }
+        if (block.type === 'rule') return <hr key={key} />;
+        if (block.type === 'table') {
+          const row = (cells, Cell, id) => <tr key={id}>{cells.map((cell, col) =>
+            <Cell key={col}>{renderInline(cell, `${key}-${id}-${col}`)}</Cell>)}</tr>;
+          return <div className="codex-md-table" key={key}><table>
+            <thead>{row(block.headers, 'th', 'head')}</thead>
+            <tbody>{block.rows.map((cells, id) => row(cells, 'td', id))}</tbody>
+          </table></div>;
+        }
         if (block.type === 'heading') {
           const Tag = block.level <= 2 ? 'h4' : 'h5';
-          return <Tag key={key} className="codex-md-heading">{renderInline(block.text, key)}</Tag>;
+          return <Tag key={key} className="codex-md-heading" data-level={block.level}>{renderInline(block.text, key)}</Tag>;
         }
         if (block.type === 'quote') {
           return <blockquote key={key} className="codex-md-quote">{renderInline(block.text, key)}</blockquote>;
@@ -200,3 +227,6 @@ export default function CodexMarkdown({ text }) {
     </div>
   );
 }
+
+// A PDF scroll, draft keystroke or chat poll does not invalidate unchanged math.
+export default React.memo(CodexMarkdown);
