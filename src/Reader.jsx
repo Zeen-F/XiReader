@@ -9,6 +9,7 @@ import { groupGeometry, groupStart, PAGE_GAP, PAGE_LAYOUTS, readDisplayPreferenc
 import Contents from './Contents.jsx';
 import Bookmarks from './Bookmarks.jsx';
 import PdfPage from './PdfPage.jsx';
+import { computeVisibleAnnotations } from '../shared/annotation-sync.mjs';
 import './regions.css';
 import './reader-layout.css';
 GlobalWorkerOptions.workerSrc = workerUrl;
@@ -16,7 +17,7 @@ GlobalWorkerOptions.workerSrc = workerUrl;
 const FALLBACK_PAGE = { width: 612, height: 792 };
 const endpointLayer = node => (node?.nodeType === 1 ? node : node?.parentElement)?.closest('.pdf-paper .textLayer');
 
-export default function Reader({ readingSnapshotRef, regionPreviewRef, document, page, onPage, annotations, selection, onSelection, selectionLocked: externalSelectionLocked, find, focusedAnnotation, activeHighlightId, onSelectHighlight, sourceFocus, translationAnchor, onDismissSource, historyState, onHistory, focusTick, tocOpen, navigationTab: controlledNavTab, onNavigationTabChange, onToggleToc, onBookmarkStateChange, toolbarSlot, sidebarNavSlot, onOverlaySlot, sidebarVisible = true }) {
+export default function Reader({ readingSnapshotRef, regionPreviewRef, document, page, onPage, annotations, selection, onSelection, selectionLocked: externalSelectionLocked, find, focusedAnnotation, activeHighlightId, hoveredAnnotationId, onSelectHighlight, onHoverAnnotation, onReadingSync, sourceFocus, translationAnchor, onDismissSource, historyState, onHistory, focusTick, tocOpen, navigationTab: controlledNavTab, onNavigationTabChange, onToggleToc, onBookmarkStateChange, toolbarSlot, sidebarNavSlot, onOverlaySlot, sidebarVisible = true }) {
   const [displayOpen, setDisplayOpen] = useState(false);
   const displayButton = useRef(null);
   const [preferences, setPreferences] = useState(readDisplayPreferences);
@@ -42,8 +43,8 @@ export default function Reader({ readingSnapshotRef, regionPreviewRef, document,
   const focusAnchor = useRef(null), lastFocusedNavigation = useRef(null);
   const historyViewports = useRef(new Map()), pendingViewport = useRef(null), previousHistoryIndex = useRef(historyState?.index);
   const positionKey = JSON.stringify([historyState?.index, document.id, page, sourceFocus?.captureId, focusedAnnotation, find]);
-  const latest = useRef(null), chatFocusHandoff = useRef(false), selectionGesture = useRef(0);
-  latest.current = { documentId: document.id, pdfSha256: document.pdfSha256, page, onPage, onSelection, selection, selectionLocked, regionMode, mode, count, pageCount: document.pageCount, positionKey };
+  const latest = useRef(null), chatFocusHandoff = useRef(false), selectionGesture = useRef(0), lastSyncKeyRef = useRef('');
+  latest.current = { documentId: document.id, pdfSha256: document.pdfSha256, page, onPage, onSelection, selection, selectionLocked, regionMode, mode, count, pageCount: document.pageCount, positionKey, annotations, onReadingSync };
   const currentStart = groupStart(page, count), currentIndex = (currentStart - 1) / count;
   const groups = useMemo(() => Array.from({ length: Math.ceil(document.pageCount / count) }, (_, index) => groupGeometry({
     start: index * count + 1, pageCount: document.pageCount, count, zoom,
@@ -306,15 +307,31 @@ export default function Reader({ readingSnapshotRef, regionPreviewRef, document,
     }).sort((a, b) => a.distance - b.distance || (a.page === state.page ? -1 : b.page === state.page ? 1 : a.page - b.page));
     if (candidates.length) syncPage(candidates[0].page, 'scroll');
   }, [syncPage]);
+  const reportReadingSync = useCallback(() => {
+    const state = latest.current, root = scrollRef.current;
+    if (!state.onReadingSync || !root) return;
+    const viewportBounds = root.getBoundingClientRect();
+    const pageBounds = new Map();
+    for (const [pageNumber, tile] of tiles.current) {
+      if (!tile?.paper?.isConnected || tile.documentId !== state.documentId) continue;
+      const rect = tile.paper.getBoundingClientRect();
+      if (rect.height > 0) pageBounds.set(pageNumber, { top: rect.top, height: rect.height });
+    }
+    const next = computeVisibleAnnotations(state.annotations, pageBounds, viewportBounds, state.page);
+    const key = `${state.documentId}|${next.primaryId || ''}|${next.visibleIds.join(',')}`;
+    if (key === lastSyncKeyRef.current) return;
+    lastSyncKeyRef.current = key;
+    state.onReadingSync(next);
+  }, []);
   // Capture the current document before a fast source response can replace it.
   // Continuous-page bookkeeping can wait for a frame; the reading anchor cannot.
   const onScroll = () => { rememberViewport(); scheduleScroll(); };
   const scheduleScroll = useCallback(() => {
     cancelAnimationFrame(scrollFrame.current);
-    scrollFrame.current = requestAnimationFrame(() => { scrollFrame.current = 0; updateScrollWindow(); rememberViewport(); });
-  }, [updateScrollWindow, rememberViewport]);
+    scrollFrame.current = requestAnimationFrame(() => { scrollFrame.current = 0; updateScrollWindow(); rememberViewport(); reportReadingSync(); });
+  }, [updateScrollWindow, rememberViewport, reportReadingSync]);
   useEffect(() => () => cancelAnimationFrame(scrollFrame.current), []);
-  useLayoutEffect(() => { if (pdf) scheduleScroll(); }, [pdf, groups, mode, readyPages, visibleWindow.first, visibleWindow.last, scheduleScroll]);
+  useLayoutEffect(() => { if (pdf) scheduleScroll(); }, [pdf, groups, mode, page, readyPages, annotations, visibleWindow.first, visibleWindow.last, scheduleScroll]);
 
   const scrollToPage = useCallback(number => {
     const root = scrollRef.current, target = tiles.current.get(number)?.paper;
@@ -499,7 +516,7 @@ export default function Reader({ readingSnapshotRef, regionPreviewRef, document,
         {pdf && loadedId === document.id && shownGroups.map(group => {
           const index = (group.start - 1) / count;
           return <div className={`pdf-group ${mountedSet.has(index) ? '' : 'pdf-group-unmounted'}`} key={group.start} data-group-start={group.start} ref={node => { groupsRef.current[index] = node; }} style={{ width: group.width, minHeight: group.height, gridTemplateColumns: group.columnWidths.map(value => `${value}px`).join(' '), gap: PAGE_GAP }}>
-            {mountedSet.has(index) ? group.pages.map(geometry => <PdfPage key={`${document.id}:${geometry.page}`} pdf={pdf} documentId={document.id} geometry={geometry} layoutCount={count} captions={count > 1} annotations={annotations} focusedAnnotation={focusedAnnotation} activeHighlightId={activeHighlightId} sourceFocus={sourceFocus} translationAnchor={translationAnchor} find={find} regionMode={regionMode} selection={selection} selectionLocked={selectionLocked} onSelection={acceptSelection} onSelectHighlight={onSelectHighlight} onRegister={registerTile} onReady={markReady} onDimensions={rememberDimensions} onActivate={activateTile} onCopy={copySelection}/>) : <div className="pdf-group-placeholder" aria-label={`第 ${group.start} 至 ${group.pages.at(-1).page} 页`} style={{ gridColumn: '1 / -1', height: group.height }}>第 {group.start}{group.pages.length > 1 ? `–${group.pages.at(-1).page}` : ''} 页</div>}
+            {mountedSet.has(index) ? group.pages.map(geometry => <PdfPage key={`${document.id}:${geometry.page}`} pdf={pdf} documentId={document.id} geometry={geometry} layoutCount={count} captions={count > 1} annotations={annotations} focusedAnnotation={focusedAnnotation} activeHighlightId={activeHighlightId} hoveredAnnotationId={hoveredAnnotationId} sourceFocus={sourceFocus} translationAnchor={translationAnchor} find={find} regionMode={regionMode} selection={selection} selectionLocked={selectionLocked} onSelection={acceptSelection} onSelectHighlight={onSelectHighlight} onHoverAnnotation={onHoverAnnotation} onRegister={registerTile} onReady={markReady} onDimensions={rememberDimensions} onActivate={activateTile} onCopy={copySelection}/>) : <div className="pdf-group-placeholder" aria-label={`第 ${group.start} 至 ${group.pages.at(-1).page} 页`} style={{ gridColumn: '1 / -1', height: group.height }}>第 {group.start}{group.pages.length > 1 ? `–${group.pages.at(-1).page}` : ''} 页</div>}
           </div>;
         })}
         {selectionError && <p className="pdf-selection-error" role="status">{selectionError}</p>}

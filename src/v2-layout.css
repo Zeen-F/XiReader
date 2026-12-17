@@ -1582,8 +1582,59 @@ body {
 .highlight-rect.orange { background: #f8bc7c; }
 .highlight-rect.pink { background: #f29eb0; }
 .highlight-rect.is-hovered { opacity: 0.56; }
+.highlight-rect.is-linked-hover { opacity: 0.66; box-shadow: 0 0 0 1.5px rgba(25, 92, 68, 0.55); }
 .highlight-rect.is-active-popover { opacity: 0.62; box-shadow: 0 0 0 1.5px rgba(20, 24, 28, 0.35); }
 .pdf-paper.has-hovered-highlight .textLayer { cursor: pointer; }
+
+.annotation-badge-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.pdf-note-badge {
+  position: absolute;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+  padding: 0;
+  border-radius: 99px;
+  border: 1.5px solid rgba(255, 255, 255, 0.92);
+  color: #fff;
+  box-shadow: 0 2px 6px rgba(15, 23, 20, 0.24);
+  transform: translate(3px, -35%);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+  z-index: 1;
+}
+
+.pdf-note-badge.is-region {
+  transform: translate(-100%, -45%);
+}
+
+.pdf-note-badge.yellow { background: #d6a526; color: #241d07; }
+.pdf-note-badge.green { background: #2e8b57; }
+.pdf-note-badge.blue { background: #3373b8; }
+.pdf-note-badge.purple { background: #8256b8; }
+.pdf-note-badge.orange { background: #d4742a; }
+.pdf-note-badge.pink { background: #c25870; }
+
+.pdf-note-badge:hover,
+.pdf-note-badge.is-linked,
+.pdf-note-badge.is-active {
+  transform: translate(3px, -35%) scale(1.16);
+  box-shadow: 0 3px 10px rgba(15, 23, 20, 0.34), 0 0 0 2px rgba(255, 255, 255, 0.9);
+  z-index: 3;
+}
+
+.pdf-note-badge.is-region:hover,
+.pdf-note-badge.is-region.is-linked,
+.pdf-note-badge.is-region.is-active {
+  transform: translate(-100%, -45%) scale(1.16);
+}
 
 /* ==================== ANNOTATIONS FILTER BAR & CARD ACTIONS ==================== */
 .annotations-body {
@@ -1635,6 +1686,25 @@ body {
   border-color: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
+.v2-ann-toolbar-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.v2-ann-follow-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  font-size: 11px;
+  margin-left: auto;
+  white-space: nowrap;
+}
+
 .v2-ann-color-dots {
   display: inline-flex;
   align-items: center;
@@ -1666,6 +1736,40 @@ body {
   margin-bottom: 8px;
   border: 1px solid var(--line);
   border-left-width: 3px;
+}
+
+.annotation-top-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.annotation-in-view-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: 99px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.annotation-card.is-reading-active {
+  border-top-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  border-right-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  border-bottom-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+}
+
+.annotation-card.is-linked-hover,
+.annotation-card.is-popover-active {
+  border-top-color: var(--accent);
+  border-right-color: var(--accent);
+  border-bottom-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .v2-ann-card-actions {
@@ -2182,6 +2286,63 @@ body {
   padding: 0 4px;
   font-size: 12px;
   color: var(--ink-2);
+}
+
+.pdf-highlight-popover.is-rich-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  width: min(440px, calc(100vw - 24px));
+  border-left-width: 3.5px;
+  overflow: hidden;
+  flex-wrap: nowrap;
+}
+
+.pdf-highlight-popover.is-rich-preview.border-yellow { border-left-color: var(--hl-yellow-solid); }
+.pdf-highlight-popover.is-rich-preview.border-green { border-left-color: var(--hl-green-solid); }
+.pdf-highlight-popover.is-rich-preview.border-blue { border-left-color: var(--hl-blue-solid); }
+.pdf-highlight-popover.is-rich-preview.border-purple { border-left-color: var(--hl-purple-solid); }
+.pdf-highlight-popover.is-rich-preview.border-orange { border-left-color: var(--hl-orange-solid); }
+.pdf-highlight-popover.is-rich-preview.border-pink { border-left-color: var(--hl-pink-solid); }
+
+.highlight-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--line);
+  background: var(--subtle);
+  flex-wrap: wrap;
+}
+
+.highlight-popover-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.highlight-popover-body {
+  padding: 10px 13px 12px;
+  overflow-y: auto;
+  overflow-x: auto;
+  max-height: min(340px, 46dvh);
+  font-size: 13px;
+  line-height: 1.72;
+  color: var(--ink);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.highlight-popover-body > :first-child {
+  margin-top: 0;
+}
+
+.highlight-popover-body > :last-child {
+  margin-bottom: 0;
 }
 
 /* ==================== GLOBAL ⌘K COMMAND PALETTE ==================== */

@@ -121,7 +121,8 @@ export async function v2UxWorkflow({ browser, base, documentId }) {
     const editedId = await greenRect.getAttribute('data-annotation');
     assert.ok(editedId);
 
-    // Pure highlight should NOT clutter default 批注 tab, but can be viewed under 仅高亮
+    // Pure highlight should NOT clutter default 批注 tab and should NOT show an inline PDF note badge
+    await expect(page.locator(`.pdf-note-badge[data-note-badge="${editedId}"]`)).toHaveCount(0);
     await page.getByRole('tab', { name: /^批注/ }).click();
     const filterBar = page.locator('.v2-ann-toolbar');
     await expect(filterBar).toBeVisible();
@@ -194,6 +195,25 @@ export async function v2UxWorkflow({ browser, base, documentId }) {
     await expect(editedCard.locator('.annotation-comment')).toContainText('二次修改');
     await expect(editedCard.locator('.codex-math-inline .katex')).toHaveCount(1);
     await expect(editedCard.locator('.katex-error')).toHaveCount(0);
+
+    // Scheme A + B: inline PDF note badge -> rich KaTeX popover preview + sidebar follow/viewport tag + bidirectional hover
+    const noteBadge = page.locator(`.pdf-note-badge.purple[data-note-badge="${editedId}"]`);
+    await expect(noteBadge).toBeVisible();
+    await expect(editedCard).toHaveAttribute('data-in-viewport', 'true');
+    await expect(editedCard).toContainText('当前可见');
+    const followBtn = filterBar.getByRole('button', { name: '跟随正文', exact: true });
+    await expect(followBtn).toHaveAttribute('aria-pressed', 'true');
+    await editedCard.hover();
+    await expect(page.locator(`.highlight-rect[data-annotation="${editedId}"]`).first()).toHaveClass(/is-linked-hover/);
+    await noteBadge.click();
+    await expect(hlPopover).toBeVisible();
+    const popoverPreview = hlPopover.getByLabel('贴文批注预览');
+    await expect(popoverPreview).toBeVisible();
+    await expect(popoverPreview).toContainText('二次修改');
+    await expect(popoverPreview.locator('.katex')).toHaveCount(1);
+    await expect(popoverPreview.locator('.katex-error')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(hlPopover).toHaveCount(0);
 
     // Escape exits expanded modal -> inline edit -> reading view without collapsing #notes-panel
     await editedCard.locator('.v2-ann-card-actions').getByRole('button', { name: '编辑', exact: true }).click();

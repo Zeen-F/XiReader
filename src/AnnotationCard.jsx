@@ -2,6 +2,7 @@ import LegacyDiscussionHistory from './LegacyDiscussionHistory.jsx';
 import CodexMarkdown from './codex-markdown.jsx';
 import { codexMessageSources } from '../shared/codex-message-source.mjs';
 import { HIGHLIGHT_COLORS } from '../shared/highlight-colors.mjs';
+import { annotationDisplayText } from '../shared/annotation-sync.mjs';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -9,22 +10,12 @@ import {
   Maximize2, MessageSquare, Minimize2, Pencil, ScanLine, Send, Sigma, Trash2, X,
 } from 'lucide-react';
 
-const SOURCE_LINK_LINE = /^\s*\[查看原对话\]\((xireader-message:\/\/[^()\s]+)\)\s*$/gim;
 const COLORS = HIGHLIGHT_COLORS.map(({ id, label }) => [id, label]);
 const FORMATS = [
   [Bold, '加粗', '**', '**'],
   [List, '列表', '- ', ''],
   [Sigma, '行内公式', '$', '$'],
 ];
-
-function annotationDisplayText(text) {
-  if (!text) return '';
-  const cleaned = text
-    .replace(SOURCE_LINK_LINE, (line, url) => (codexMessageSources(url)[0]?.url === url ? '' : line))
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-  return cleaned || text;
-}
 
 export default function AnnotationCard({
   annotation,
@@ -41,6 +32,12 @@ export default function AnnotationCard({
   onOpenCodexSource,
   editRequestTick = 0,
   onEditClosed,
+  isInViewport = false,
+  isReadingActive = false,
+  isLinkedHover = false,
+  isPopoverActive = false,
+  onHoverChange,
+  onEditingChange,
 }) {
   const initial = useRef(drafts.edit(annotation));
   const [editing, setEditing] = useState(Boolean(initial.current));
@@ -60,6 +57,10 @@ export default function AnnotationCard({
   const handledEditTick = useRef(0);
 
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  useEffect(() => {
+    onEditingChange?.(annotation.id, editing);
+    return () => { onEditingChange?.(annotation.id, false); };
+  }, [annotation.id, editing, onEditingChange]);
 
   // Keep synced with external updates (e.g. AI answer appended) when not actively editing.
   useEffect(() => {
@@ -362,9 +363,19 @@ export default function AnnotationCard({
   const longComment = displayComment.length > 520 || displayComment.split('\n').length > 14;
 
   return (
-    <article ref={cardRef} data-annotation-id={annotation.id} className={`annotation-card border-${editing ? color : annotation.color}`}>
+    <article
+      ref={cardRef}
+      data-annotation-id={annotation.id}
+      data-in-viewport={isInViewport ? 'true' : undefined}
+      className={`annotation-card border-${editing ? color : annotation.color}${isInViewport ? ' is-in-viewport' : ''}${isReadingActive ? ' is-reading-active' : ''}${isLinkedHover ? ' is-linked-hover' : ''}${isPopoverActive ? ' is-popover-active' : ''}`}
+      onMouseEnter={() => onHoverChange?.(annotation.id)}
+      onMouseLeave={() => onHoverChange?.(null)}
+    >
       <div className="annotation-top">
-        <button className="page-link" onClick={() => onJump(annotation)}>第 {annotation.page} 页 <ArrowUpRight size={12} /></button>
+        <div className="annotation-top-left">
+          <button className="page-link" onClick={() => onJump(annotation)}>第 {annotation.page} 页 <ArrowUpRight size={12} /></button>
+          {isInViewport && <span className="annotation-in-view-tag" title="对应高亮正在当前阅读视口内">当前可见</span>}
+        </div>
         <div>
           <button
             className={`icon-button small ${editing ? 'active' : ''}`}
