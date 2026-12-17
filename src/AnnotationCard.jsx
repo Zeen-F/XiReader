@@ -2,7 +2,7 @@ import LegacyDiscussionHistory from './LegacyDiscussionHistory.jsx';
 import CodexMarkdown from './codex-markdown.jsx';
 import { codexMessageSources } from '../shared/codex-message-source.mjs';
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Copy, Pencil, Trash2, ScanLine, MessageSquare, Send } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, ChevronUp, Copy, Pencil, Trash2, ScanLine, MessageSquare, Send } from 'lucide-react';
 
 const SOURCE_LINK_LINE = /^\s*\[查看原对话\]\((xireader-message:\/\/[^()\s]+)\)\s*$/gim;
 function annotationDisplayText(text) {
@@ -35,6 +35,7 @@ export default function AnnotationCard({
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState('');
   const [conflicted, setConflicted] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const draft = drafts.edit(annotation);
@@ -125,18 +126,34 @@ export default function AnnotationCard({
           </div>
           {conflicted && <button className="text-button" disabled={busy} onClick={reload}>载入最新评论，保留草稿</button>}
         </div>
-      ) : (
-        <>
-          {annotation.comment?.trim() ? (
-            <div className="annotation-comment annotation-comment-rich">
-              <CodexMarkdown text={annotationDisplayText(annotation.comment)} />
-            </div>
-          ) : (
-            <p className="annotation-comment annotation-comment-empty">{annotation.kind === 'region' ? '仅标记区域，暂无评论' : '仅高亮，暂无评论'}</p>
-          )}
-          {draft && <button className="text-button" onClick={() => { setComment(draft.comment); setEditing(true); }}>继续编辑评论草稿</button>}
-        </>
-      )}
+      ) : (() => {
+        const displayComment = annotationDisplayText(annotation.comment);
+        const longComment = displayComment.length > 520 || displayComment.split('\n').length > 14;
+        return (
+          <>
+            {displayComment ? (
+              <>
+                <div className={`annotation-comment annotation-comment-rich ${longComment && collapsed ? 'is-collapsed' : ''}`}>
+                  <CodexMarkdown text={displayComment} />
+                </div>
+                {longComment && (
+                  <button
+                    type="button"
+                    className="annotation-expand-btn"
+                    aria-expanded={!collapsed}
+                    onClick={() => setCollapsed(value => !value)}
+                  >
+                    {collapsed ? <><ChevronDown size={13} /> 展开全部批注</> : <><ChevronUp size={13} /> 收起长批注</>}
+                  </button>
+                )}
+              </>
+            ) : (
+              <p className="annotation-comment annotation-comment-empty">{annotation.kind === 'region' ? '仅标记区域，暂无评论' : '仅高亮，暂无评论'}</p>
+            )}
+            {draft && <button className="text-button" onClick={() => { setComment(draft.comment); setEditing(true); }}>继续编辑评论草稿</button>}
+          </>
+        );
+      })()}
       <div className="v2-ann-card-actions">
         {onDiscuss && (
           <button className="annotation-discuss" onClick={() => onDiscuss(annotation)}>

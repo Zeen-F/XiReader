@@ -1,9 +1,24 @@
 import React, { useMemo } from 'react';
 import katex from 'katex';
 
-function renderKatex(tex, displayMode) {
+function decodeSafeWhitespaceEntities(text) {
+  return String(text || '').replace(/&#x0*20;|&#0*32;|&nbsp;|&#0*160;|&#x0*a0;/gi, ' ');
+}
+
+function normalizeMathTex(tex, fromDoubleEscaped = false) {
+  let out = String(tex || '').trim();
+  // Markdown exporters (Notion/TipTap/Yuque) often escape subscript underscores as \_{...}.
+  out = out.replace(/\\text\{[^}]*\}|\\_(?=\{)/g, match => (match === '\\_' ? '_' : match));
+  if (fromDoubleEscaped) {
+    out = out.replace(/\\text\{[^}]*\}|\\_/g, match => (match === '\\_' ? '_' : match));
+    out = out.replace(/\\text\{[^}]*\}|\\\*/g, match => (match === '\\*' ? '*' : match));
+  }
+  return out;
+}
+
+function renderKatex(tex, displayMode, fromDoubleEscaped = false) {
   try {
-    return katex.renderToString(tex.trim(), {
+    return katex.renderToString(normalizeMathTex(tex, fromDoubleEscaped), {
       displayMode,
       throwOnError: false,
       strict: 'ignore',
@@ -21,10 +36,11 @@ function renderKatex(tex, displayMode) {
  * Never injects arbitrary raw HTML; dangerouslySetInnerHTML is strictly limited
  * to katex.renderToString(..., { trust: false }).
  */
-function renderInline(text, keyPrefix) {
+function renderInline(rawText, keyPrefix) {
+  const text = decodeSafeWhitespaceEntities(rawText);
   const nodes = [];
-  // Order matters: inline code first (so $ inside `...` is literal), then math, then bold/italic.
-  const token = /(`[^`\n]+`)|(\$\$[\s\S]+?\$\$)|(\\\([\s\S]+?\\\))|(\\\[[\s\S]+?\\\])|((?<!\\)\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$)|(\*\*[^*\n]+?\*\*)|(\*[^*\n]+?\*)/g;
+  // Order matters: inline code first (so $ inside `...` is literal), then double-escaped & standard math, then bold/italic.
+  const token = /(`[^`\n]+`)|(\$\$[\s\S]+?\$\$)|(\\\\\[[\s\S]+?\\\\\])|(\\\[[\s\S]+?\\\])|(\\\\\([\s\S]+?\\\\\))|(\\\([\s\S]+?\\\))|((?<!\\)\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$)|(\*\*[^*\n]+?\*\*)|(\*[^*\n]+?\*)/g;
   let last = 0;
   let idx = 0;
   let match;
@@ -32,19 +48,21 @@ function renderInline(text, keyPrefix) {
     if (match.index > last) {
       nodes.push(text.slice(last, match.index).replace(/\\\$/g, '$'));
     }
-    const [full, code, blockDollar, parenMath, bracketMath, inlineDollar, bold, italic] = match;
+    const [full, code, blockDollar, doubleBracketMath, bracketMath, doubleParenMath, parenMath, inlineDollar, bold, italic] = match;
     const key = `${keyPrefix}-${idx++}`;
     if (code) {
       nodes.push(<code key={key} className="codex-inline-code">{code.slice(1, -1)}</code>);
-    } else if (blockDollar || bracketMath) {
-      const expr = blockDollar ? blockDollar.slice(2, -2) : bracketMath.slice(2, -2);
-      const html = renderKatex(expr, true);
+    } else if (blockDollar || doubleBracketMath || bracketMath) {
+      const doubleEscaped = Boolean(doubleBracketMath);
+      const expr = doubleBracketMath ? doubleBracketMath.slice(3, -3) : (blockDollar || bracketMath).slice(2, -2);
+      const html = renderKatex(expr, true, doubleEscaped);
       nodes.push(html
         ? <span key={key} className="codex-math-block" dangerouslySetInnerHTML={{ __html: html }} />
         : <code key={key} className="codex-inline-code">{full}</code>);
-    } else if (parenMath || inlineDollar) {
-      const expr = parenMath ? parenMath.slice(2, -2) : inlineDollar.slice(1, -1);
-      const html = renderKatex(expr, false);
+    } else if (doubleParenMath || parenMath || inlineDollar) {
+      const doubleEscaped = Boolean(doubleParenMath);
+      const expr = doubleParenMath ? doubleParenMath.slice(3, -3) : parenMath ? parenMath.slice(2, -2) : inlineDollar.slice(1, -1);
+      const html = renderKatex(expr, false, doubleEscaped);
       nodes.push(html
         ? <span key={key} className="codex-math-inline" dangerouslySetInnerHTML={{ __html: html }} />
         : <span key={key}>{full}</span>);
@@ -63,22 +81,24 @@ function renderInline(text, keyPrefix) {
 
 function standaloneMathOpener(line) {
   const trimmed = line.trim();
-  if (trimmed === '$$' || trimmed === '\\[') {
-    return { close: trimmed === '$$' ? '$$' : '\\]', single: false, rest: '', exact: true };
-  }
-  if (trimmed.startsWith('$$')) {
-    const rest = trimmed.slice(2);
-    if (rest.endsWith('$$') && rest.length > 2 && !rest.slice(0, -2).includes('$$')) {
-      return { close: '$$', single: true, text: rest.slice(0, -2), exact: true };
+  const pairs = [
+    ['$$', '$$', false],
+    ['\\\\[', '\\\\]', true],
+    ['\\[', '\\]', false],
+  ];
+  for (const [open, close, doubleEscaped] of pairs) {
+    if (trimmed === open) {
+      return { close, single: false, rest: '', exact: true, doubleEscaped };
     }
-    if (!rest.includes('$$')) return { close: '$$', single: false, rest, exact: false };
-  }
-  if (trimmed.startsWith('\\[')) {
-    const rest = trimmed.slice(2);
-    if (rest.endsWith('\\]') && rest.length > 2 && !rest.slice(0, -2).includes('\\]')) {
-      return { close: '\\]', single: true, text: rest.slice(0, -2), exact: true };
+    if (trimmed.startsWith(open)) {
+      const rest = trimmed.slice(open.length);
+      if (rest.endsWith(close) && rest.length > close.length && !rest.slice(0, -close.length).includes(close)) {
+        return { close, single: true, text: rest.slice(0, -close.length), exact: true, doubleEscaped };
+      }
+      if (!rest.includes(close)) {
+        return { close, single: false, rest, exact: false, doubleEscaped };
+      }
     }
-    if (!rest.includes('\\]')) return { close: '\\]', single: false, rest, exact: false };
   }
   return null;
 }
@@ -113,7 +133,7 @@ export function parseCodexBlocks(source) {
     const mathOpen = standaloneMathOpener(line);
     if (mathOpen) {
       if (mathOpen.single) {
-        blocks.push({ type: 'math', text: mathOpen.text });
+        blocks.push({ type: 'math', text: mathOpen.text, doubleEscaped: mathOpen.doubleEscaped });
         i++;
         continue;
       }
@@ -133,7 +153,7 @@ export function parseCodexBlocks(source) {
           buf.push(lines[i]);
           i++;
         }
-        blocks.push({ type: 'math', text: buf.join('\n') });
+        blocks.push({ type: 'math', text: buf.join('\n'), doubleEscaped: mathOpen.doubleEscaped });
         continue;
       }
     }
@@ -225,7 +245,7 @@ function CodexMarkdown({ text }) {
           return <pre key={key} className="codex-code-block" data-lang={block.lang || undefined}><code>{block.text}</code></pre>;
         }
         if (block.type === 'math') {
-          const html = renderKatex(block.text, true);
+          const html = renderKatex(block.text, true, block.doubleEscaped);
           return html
             ? <div key={key} className="codex-math-block" dangerouslySetInnerHTML={{ __html: html }} />
             : <pre key={key} className="codex-code-block"><code>{block.text}</code></pre>;

@@ -112,6 +112,27 @@ test('CodexMarkdown parses headings, lists, code blocks, display/inline KaTeX ma
     assert.ok(!cardHtml.includes('\\['), 'Raw \\[ delimiters must be rendered as math, not plain text');
     assert.ok(!cardHtml.includes('xireader-message://'), 'Standalone source link line should not duplicate raw URL in comment body');
     assert.ok(cardHtml.includes('查看原对话'), 'Clickable source return button must still render');
+
+    // Double-escaped Markdown-exporter LaTeX (\\(...\\), \\[...\\], \_{...}) and &#x20; space entities
+    const notionExport = [
+      '# **3. 为什么原文强调&#x20;**\\\\(T\\_{CK}/2\\\\)**？**',
+      '',
+      '时钟频率为 \\\\(f\\_{CK}\\\\)，延迟 \\\\(\\Delta T_1\\\\)。',
+      '',
+      '| 符号 | 含义 |',
+      '| --- | --- |',
+      '| \\\\(f\\_{CK}\\\\) | 后一级 MUX 时钟频率 |',
+      '',
+      '\\\\[ \\boxed{T\\_{\\mathrm{skew}}=\\Delta T_1+\\Delta T_2} \\\\]',
+    ].join('\n');
+    const neBlocks = parseCodexBlocks(notionExport);
+    assert.deepEqual(neBlocks.map(b => b.type), ['heading', 'p', 'table', 'math']);
+    const neHtml = renderToStaticMarkup(React.createElement(CodexMarkdown, { text: notionExport }));
+    assert.equal((neHtml.match(/katex-error/g) || []).length, 0, 'Double-escaped LaTeX must render with zero KaTeX errors');
+    assert.ok((neHtml.match(/class="katex"/g) || []).length >= 5, 'Expected all inline, table, heading and display formulas to render');
+    assert.ok(!neHtml.includes('&#x20;') && !neHtml.includes('&amp;#x20;'), 'Safe whitespace entity &#x20; should decode to normal space');
+    assert.ok(!neHtml.includes('\\(') && !neHtml.includes('\\['), 'Double-escaped math delimiters must not leak into rendered HTML');
+    assert.ok(!neHtml.includes('\\_'), 'Escaped subscript underscores inside math must normalize cleanly');
   } finally {
     await vite.close();
   }
