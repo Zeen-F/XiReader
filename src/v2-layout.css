@@ -1745,6 +1745,7 @@ body {
 }
 
 .codex-math-block {
+  display: block;
   margin: 8px 0;
   padding: 8px 12px;
   border-radius: 7px;
@@ -1754,8 +1755,47 @@ body {
   overflow-x: auto;
 }
 
+.codex-math-block .katex-display {
+  margin: 0.15em 0;
+}
+
 .codex-math-inline .katex {
   font-size: 1.02em;
+}
+
+.annotation-comment-rich {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.annotation-comment-rich .codex-markdown {
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.72;
+}
+
+.annotation-comment-rich .codex-markdown p {
+  margin: 0 0 6px;
+  line-height: 1.72;
+  white-space: pre-line;
+}
+
+.annotation-comment-rich .codex-markdown > :first-child {
+  margin-top: 0;
+}
+
+.annotation-comment-rich .codex-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.annotation-comment-rich .codex-math-block {
+  margin: 6px 0;
+  padding: 7px 10px;
+}
+
+.annotation-comment-empty {
+  color: var(--muted);
 }
 
 /* ==================== GLOBAL ⌘K COMMAND PALETTE ==================== */

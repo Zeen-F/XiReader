@@ -112,7 +112,14 @@ export async function v2UxWorkflow({ browser, base, documentId }) {
     await filterBar.getByRole('button', { name: '仅本页', exact: true }).click();
     await expect(page.locator('.annotation-card').first()).toBeVisible();
     await filterBar.getByRole('button', { name: '筛选绿色批注', exact: true }).click();
-    await expect(page.locator('.annotation-card.border-green').first()).toBeVisible();
+    const greenCard = page.locator('.annotation-card.border-green').first();
+    await expect(greenCard).toBeVisible();
+    await greenCard.getByRole('button', { name: '编辑批注', exact: true }).click();
+    await greenCard.getByRole('textbox', { name: '编辑批注内容', exact: true }).fill('复位后：\n\\[\nV_X=V_Y=V_{DD}\n\\]\n差分电压为 $V_X - V_Y = 0$。');
+    await greenCard.getByRole('button', { name: '保存', exact: true }).click();
+    await expect(greenCard.locator('.codex-math-block .katex-display')).toHaveCount(1);
+    await expect(greenCard.locator('.codex-math-inline .katex')).toHaveCount(1);
+    await expect(greenCard.locator('.annotation-comment')).not.toContainText('\\[');
     await filterBar.getByRole('button', { name: '全部', exact: true }).click();
     await filterBar.getByRole('button', { name: '筛选绿色批注', exact: true }).click();
 

@@ -61,6 +61,28 @@ function renderInline(text, keyPrefix) {
   return nodes;
 }
 
+function standaloneMathOpener(line) {
+  const trimmed = line.trim();
+  if (trimmed === '$$' || trimmed === '\\[') {
+    return { close: trimmed === '$$' ? '$$' : '\\]', single: false, rest: '', exact: true };
+  }
+  if (trimmed.startsWith('$$')) {
+    const rest = trimmed.slice(2);
+    if (rest.endsWith('$$') && rest.length > 2 && !rest.slice(0, -2).includes('$$')) {
+      return { close: '$$', single: true, text: rest.slice(0, -2), exact: true };
+    }
+    if (!rest.includes('$$')) return { close: '$$', single: false, rest, exact: false };
+  }
+  if (trimmed.startsWith('\\[')) {
+    const rest = trimmed.slice(2);
+    if (rest.endsWith('\\]') && rest.length > 2 && !rest.slice(0, -2).includes('\\]')) {
+      return { close: '\\]', single: true, text: rest.slice(0, -2), exact: true };
+    }
+    if (!rest.includes('\\]')) return { close: '\\]', single: false, rest, exact: false };
+  }
+  return null;
+}
+
 export function parseCodexBlocks(source) {
   const text = String(source || '').replace(/\r\n?/g, '\n');
   const lines = text.split('\n');
@@ -88,23 +110,32 @@ export function parseCodexBlocks(source) {
 
     // Standalone display math $$ ... $$ or \[ ... \]
     const trimmed = line.trim();
-    if (trimmed === '$$' || trimmed === '\\[') {
-      const closing = trimmed === '$$' ? '$$' : '\\]';
-      const buf = [];
-      i++;
-      while (i < lines.length && lines[i].trim() !== closing) {
-        buf.push(lines[i]);
+    const mathOpen = standaloneMathOpener(line);
+    if (mathOpen) {
+      if (mathOpen.single) {
+        blocks.push({ type: 'math', text: mathOpen.text });
         i++;
+        continue;
       }
-      if (i < lines.length) i++;
-      blocks.push({ type: 'math', text: buf.join('\n') });
-      continue;
-    }
-    if ((trimmed.startsWith('$$') && trimmed.endsWith('$$') && trimmed.length > 4)
-      || (trimmed.startsWith('\\[') && trimmed.endsWith('\\]') && trimmed.length > 4)) {
-      blocks.push({ type: 'math', text: trimmed.slice(2, -2) });
-      i++;
-      continue;
+      let endIdx = i + 1;
+      while (endIdx < lines.length && !lines[endIdx].trim().endsWith(mathOpen.close)) endIdx++;
+      if (endIdx < lines.length || mathOpen.exact) {
+        const buf = mathOpen.rest.trim() ? [mathOpen.rest] : [];
+        i++;
+        while (i < lines.length) {
+          const current = lines[i].trim();
+          if (current === mathOpen.close) { i++; break; }
+          if (current.endsWith(mathOpen.close)) {
+            buf.push(current.slice(0, -mathOpen.close.length));
+            i++;
+            break;
+          }
+          buf.push(lines[i]);
+          i++;
+        }
+        blocks.push({ type: 'math', text: buf.join('\n') });
+        continue;
+      }
     }
 
     if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
@@ -175,8 +206,7 @@ export function parseCodexBlocks(source) {
       && !/^\s*>\s?/.test(lines[i])
       && !/^\s*[-*+]\s+/.test(lines[i])
       && !/^\s*\d+\.\s+/.test(lines[i])
-      && lines[i].trim() !== '$$'
-      && lines[i].trim() !== '\\[') {
+      && !standaloneMathOpener(lines[i])) {
       para.push(lines[i]);
       i++;
     }

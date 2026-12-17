@@ -63,6 +63,55 @@ test('CodexMarkdown parses headings, lists, code blocks, display/inline KaTeX ma
     assert.ok(html.includes('<hr') && html.includes('<th><strong>量</strong></th>'));
     assert.ok(html.includes('<td>幅度 |A|</td>') && html.includes('<td>&lt;img src=x&gt;</td>'));
     assert.ok(html.slice(html.indexOf('<table>')).includes('katex'));
+
+    // Multi-line \[...\], single-line \[...\] without blank lines, and inline \(...\) / $...$
+    const chargeSteering = [
+      '因为每一次 Reset，两个输出端都会重新回到：',
+      '\\[',
+      'V_X=V_Y=V_{DD}',
+      '\\]',
+      '',
+      '所以：',
+      '\\[ V_X-V_Y=0 \\]',
+      '差分电压为 $V_X - V_Y$，复位电平 \\(V_{DD}\\)。',
+    ].join('\n');
+    const csBlocks = parseCodexBlocks(chargeSteering);
+    assert.deepEqual(csBlocks.map(b => b.type), ['p', 'math', 'p', 'math', 'p']);
+    const csHtml = renderToStaticMarkup(React.createElement(CodexMarkdown, { text: chargeSteering }));
+    assert.ok(csHtml.includes('codex-math-block') && csHtml.includes('codex-math-inline'));
+    assert.ok(!csHtml.includes('\\[') && !csHtml.includes('\\]'));
+
+    // AnnotationCard renders KaTeX formulas in comments without mutating plain comments or empty placeholders.
+    const { default: AnnotationCard } = await vite.ssrLoadModule('/src/AnnotationCard.jsx');
+    const { codexMessageSource } = await import('../shared/codex-message-source.mjs');
+    const validSource = codexMessageSource({
+      libraryId: 'a'.repeat(64),
+      documentId: '11111111-1111-4111-8111-111111111111',
+      sessionId: '22222222-2222-4222-8222-222222222222',
+      requestId: '33333333-3333-4333-8333-333333333333',
+    });
+    const noopDrafts = { edit: () => null, editDraft: () => ({}), write: v => v, clear: () => {} };
+    const cardHtml = renderToStaticMarkup(React.createElement(AnnotationCard, {
+      annotation: {
+        id: 'ann-math',
+        documentId: 'doc-1',
+        page: 2,
+        kind: 'text',
+        color: 'yellow',
+        quote: 'VX - VY follows a return-to-zero (RZ) waveform',
+        comment: `${chargeSteering}\n\n[查看原对话](${validSource})`,
+      },
+      drafts: noopDrafts,
+      onJump: () => {},
+      onUpdate: async () => ({}),
+      onDelete: async () => {},
+      onReload: async () => ({}),
+    }));
+    assert.ok(cardHtml.includes('annotation-comment-rich'), 'Annotation card must render rich comment container');
+    assert.ok(cardHtml.includes('katex-display'), 'Annotation card must render display KaTeX formulas');
+    assert.ok(!cardHtml.includes('\\['), 'Raw \\[ delimiters must be rendered as math, not plain text');
+    assert.ok(!cardHtml.includes('xireader-message://'), 'Standalone source link line should not duplicate raw URL in comment body');
+    assert.ok(cardHtml.includes('查看原对话'), 'Clickable source return button must still render');
   } finally {
     await vite.close();
   }

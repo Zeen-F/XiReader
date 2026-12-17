@@ -1,7 +1,18 @@
 import LegacyDiscussionHistory from './LegacyDiscussionHistory.jsx';
+import CodexMarkdown from './codex-markdown.jsx';
 import { codexMessageSources } from '../shared/codex-message-source.mjs';
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Copy, Pencil, Trash2, ScanLine, MessageSquare, Send } from 'lucide-react';
+
+const SOURCE_LINK_LINE = /^\s*\[查看原对话\]\((xireader-message:\/\/[^()\s]+)\)\s*$/gim;
+function annotationDisplayText(text) {
+  if (!text) return '';
+  const cleaned = text
+    .replace(SOURCE_LINK_LINE, (line, url) => (codexMessageSources(url)[0]?.url === url ? '' : line))
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return cleaned || text;
+}
 
 export default function AnnotationCard({
   annotation,
@@ -104,7 +115,7 @@ export default function AnnotationCard({
       )}
       {editing ? (
         <div className="annotation-edit">
-          <textarea aria-label="编辑批注内容" value={comment} maxLength={20000} onChange={event => change(event.target.value)} />
+          <textarea aria-label="编辑批注内容" placeholder="支持 Markdown 与 LaTeX 公式（如 $V_X$、$$...$$、\[...\]）" value={comment} maxLength={20000} onChange={event => change(event.target.value)} />
           {draft && <p className="draft-hint">评论草稿保留在当前浏览器，尚未保存到文献库。</p>}
           {error && <p role="alert" className="inline-error">{error}</p>}
           <div className="button-row">
@@ -116,7 +127,13 @@ export default function AnnotationCard({
         </div>
       ) : (
         <>
-          <p className="annotation-comment">{annotation.comment || (annotation.kind === 'region' ? '仅标记区域，暂无评论' : '仅高亮，暂无评论')}</p>
+          {annotation.comment?.trim() ? (
+            <div className="annotation-comment annotation-comment-rich">
+              <CodexMarkdown text={annotationDisplayText(annotation.comment)} />
+            </div>
+          ) : (
+            <p className="annotation-comment annotation-comment-empty">{annotation.kind === 'region' ? '仅标记区域，暂无评论' : '仅高亮，暂无评论'}</p>
+          )}
           {draft && <button className="text-button" onClick={() => { setComment(draft.comment); setEditing(true); }}>继续编辑评论草稿</button>}
         </>
       )}
