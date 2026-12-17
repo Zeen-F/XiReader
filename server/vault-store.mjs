@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { TextDecoder } from 'node:util';
 import { mergeNotes, MAX_NOTE_LENGTH } from '../shared/notes.mjs';
 import { THEME_IDS } from '../shared/library.mjs';
+import { isHighlightColor } from '../shared/highlight-colors.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const HASH = /^[0-9a-f]{64}$/;
@@ -97,7 +98,7 @@ function validateState(input, expectedId) {
     if (!['text', 'region'].includes(row.kind)) invalid('批注类型必须是 text 或 region。');
     text(row.quote, 50_000, '选中文字', row.kind === 'text'); text(row.comment, 20_000, '批注评论');
     if (row.kind === 'region' && row.quote !== '') invalid('区域批注不应包含选中文字。');
-    if (!['yellow', 'green', 'pink'].includes(row.color)) invalid('批注颜色格式不正确。');
+    if (!isHighlightColor(row.color)) invalid('批注颜色格式不正确。');
     text(row.rects, 100_000, '批注坐标');
     let rects; try { rects = JSON.parse(row.rects); } catch { invalid('批注坐标 JSON 已损坏。'); }
     array(rects, '批注区域', 200);

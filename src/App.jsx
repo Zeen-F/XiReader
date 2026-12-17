@@ -15,6 +15,8 @@ import { completedAnswer } from '../shared/answer-export.mjs';
 import VaultSettings from './VaultSettings.jsx';
 import VaultPdfPicker from './VaultPdfPicker.jsx';
 import AnnotationCard from './AnnotationCard.jsx';
+import HighlightPopover from './HighlightPopover.jsx';
+import { HIGHLIGHT_COLORS, isPureHighlight } from '../shared/highlight-colors.mjs';
 import { canRetryAnnotationAttempt, createAnnotationDraftStore } from './annotation-drafts.mjs';
 import { createReadingPositionQueue, installReadingPositionLifecycle } from './reading-position.js';
 import { backgroundPolling } from './use-panel-poll.js';
@@ -78,6 +80,8 @@ export default function App() {
   const themeToggleRef=useRef(null);
   const [paletteMeta,setPaletteMeta]=useState({documentId:null,toc:[],bookmarks:[]});
   const [annFilter,setAnnFilter]=useState('all'),[annColor,setAnnColor]=useState('all');
+  const [activeHighlightId,setActiveHighlightId]=useState(null),[highlightActionBusy,setHighlightActionBusy]=useState(false);
+  const [editAnnotationRequest,setEditAnnotationRequest]=useState(null);
   const [sourceFocus,setSourceFocus]=useState(null),[historyState,setHistoryState]=useState({back:false,forward:false,index:-1,length:0});
   const readingHistory=useRef(null),openController=useRef(null),sourceLinkHandler=useRef(null);
   if(!readingHistory.current)readingHistory.current=createReadingHistory();
@@ -212,7 +216,7 @@ export default function App() {
         ...(options.verifySource?{verifySource:true}:{}),find:options.find||''};
       if(targetPage!==undefined)readingPositionRef.current.restore(data.document);
       rememberNavigation(target,{historyIndex:options.historyIndex});
-      if(currentIdRef.current!==id){setChatAnnotation(null);setChatTarget(null);setAnnFilter('all');setAnnColor('all');}
+      if(currentIdRef.current!==id){setChatAnnotation(null);setChatTarget(null);setAnnFilter('all');setAnnColor('all');setActiveHighlightId(null);setEditAnnotationRequest(null);}
       currentIdRef.current=id;setCurrent(data.document);setAnnotations(data.annotations);commitPage(requested,id);
       setSelection(null);window.getSelection()?.removeAllRanges();setFind(target.find);setFocused(options.annotationId||null);
       setSourceFocus(rects?{documentId:id,page:requested,rects,captureId:options.captureId}:null);setFocusTick(t=>t+1);
@@ -441,10 +445,10 @@ export default function App() {
       drafts.clear(snapshot);
       if(currentIdRef.current!==documentId){notify('批注已保存到原文献。','success');return;}
       setAnnotations(as=>[...as.filter(a=>a.id!==data.annotation.id),data.annotation]);
-      setModal(false);setSelection(null);setComment('');newDraftRef.current=null;setFocused(data.annotation.id);
+      setModal(false);setSelection(null);setComment('');newDraftRef.current=null;if(!quick)setFocused(data.annotation.id);
       window.getSelection()?.removeAllRanges();
       if(!quick){setTab('annotations');revealNotes();}
-      notify(snapshot.selection.kind==='region'?'区域批注已保存。':quick?'已添加高亮。':'高亮与批注已保存。','success');
+      notify(snapshot.selection.kind==='region'?'区域批注已保存。':quick?'已添加高亮，点击高亮可改色或取消。':'高亮与批注已保存。','success');
     }catch(err){
       // Uncertain writes retain the same request ID and body for a safe retry.
       const retained=[400,404,413].includes(err.status)?drafts.write({...snapshot,attempt:undefined}):snapshot;
@@ -460,13 +464,52 @@ export default function App() {
   };
   const updateAnnotation=async(documentId,id,body)=>{try{const data=await trackAnnotation(api(`/documents/${documentId}/annotations/${id}`,{method:'PATCH',body:JSON.stringify(body)}));if(currentIdRef.current===documentId)setAnnotations(as=>as.map(a=>a.id===id?data.annotation:a));return data.annotation;}catch(err){notify(err.message);throw err;}};
   const deleteAnnotation=async(documentId,id)=>{
+    const target=annotations.find(a=>a.id===id);
     try{
       await trackAnnotation(api(`/documents/${documentId}/annotations/${id}`,{method:'DELETE'}));
       setHistoryState(readingHistory.current.forgetAnnotation(documentId,id));
       restoreNavigationUrl();
-      if(currentIdRef.current===documentId){setAnnotations(as=>as.filter(a=>a.id!==id));setFocused(value=>value===id?null:value);}
-      notify('批注已删除。','success');
+      if(currentIdRef.current===documentId){
+        setAnnotations(as=>as.filter(a=>a.id!==id));
+        setFocused(value=>value===id?null:value);
+        setActiveHighlightId(value=>value===id?null:value);
+        setEditAnnotationRequest(value=>value?.id===id?null:value);
+      }
+      notify(isPureHighlight(target)?'已取消高亮。':'批注已删除。','success');
     }catch(err){notify(err.message);throw err;}
+  };
+  useEffect(()=>{if(selection||modal||knowledgeDraft||storageOpen||translationSettingsOpen||vaultPickerOpen||opening)setActiveHighlightId(null);},[selection,modal,knowledgeDraft,storageOpen,translationSettingsOpen,vaultPickerOpen,opening]);
+  const activeHighlight=activeHighlightId?annotations.find(a=>a.id===activeHighlightId)||null:null;
+  const selectPdfHighlight=useCallback(annotation=>{
+    if(!annotation){setActiveHighlightId(null);return;}
+    translationRef.current?.closeResult();
+    setActiveHighlightId(prev=>(prev===annotation.id?null:annotation.id));
+  },[]);
+  const recolorHighlight=async(annotation,nextColor)=>{
+    if(highlightActionBusy||!annotation||annotation.color===nextColor)return;
+    setHighlightActionBusy(true);
+    try{await updateAnnotation(annotation.documentId,annotation.id,{color:nextColor,expectedAnnotationUpdatedAt:annotation.updatedAt});}
+    catch{}
+    finally{setHighlightActionBusy(false);}
+  };
+  const removeHighlightFromPopover=async annotation=>{
+    if(highlightActionBusy||!annotation)return;
+    setHighlightActionBusy(true);
+    try{
+      await deleteAnnotation(annotation.documentId,annotation.id);
+      const draft=drafts.edit(annotation);
+      if(draft)drafts.clear(draft);
+    }catch{}
+    finally{setHighlightActionBusy(false);}
+  };
+  const openAnnotationEditorFromPopover=annotation=>{
+    if(!annotation)return;
+    setActiveHighlightId(null);
+    setAnnColor('all');
+    if(annFilter==='highlights'||(annFilter==='region'&&annotation.kind!=='region')||(annFilter==='page'&&annotation.page!==page))setAnnFilter('all');
+    setTab('annotations');
+    revealNotes();
+    setEditAnnotationRequest(prev=>({id:annotation.id,tick:(prev?.tick||0)+1}));
   };
   const reloadAnnotation=async(documentId,id)=>{const data=await api(`/documents/${documentId}?expectedLibraryId=${encodeURIComponent(libraryId)}`);const annotation=data.annotations.find(a=>a.id===id);if(!annotation)throw new Error('这条批注已被删除，草稿仍保留。');if(currentIdRef.current===documentId)setAnnotations(as=>as.map(a=>a.id===id?annotation:a));return annotation;};
   const currentDrafts=current?drafts.list(current.id):[],historicalDrafts=current?drafts.history(current.id):[];
@@ -585,39 +628,49 @@ export default function App() {
         </div>
       </header>
       {current?<div className={`reading-layout ${visiblePanels.notes?'':'notes-hidden'}`}>
-        <Reader readingSnapshotRef={readingSnapshotRef} regionPreviewRef={regionPreviewRef} document={current} page={page} onPage={changePage} annotations={annotations} selection={selection} onSelection={setSelection} selectionLocked={opening||Boolean(knowledgeDraft)||modal||translationSettingsOpen||storageOpen||vaultPickerOpen||vaultPreparing||desktopSwitching} find={find} focusedAnnotation={focused} sourceFocus={sourceFocus} translationAnchor={translationAnchor} onDismissSource={dismissSourceFocus} historyState={historyState} onHistory={travelHistory} focusTick={focusTick} tocOpen={visiblePanels.navigation} navigationTab={navigationTab} onNavigationTabChange={setNavigationTab} onToggleToc={toggleToc} onBookmarkStateChange={bookmarksChanged} toolbarSlot={toolbarSlot} sidebarNavSlot={sidebarNavSlot} onOverlaySlot={setReaderOverlaySlot} sidebarVisible={visiblePanels.library}/>
+        <Reader readingSnapshotRef={readingSnapshotRef} regionPreviewRef={regionPreviewRef} document={current} page={page} onPage={changePage} annotations={annotations} selection={selection} onSelection={setSelection} selectionLocked={opening||Boolean(knowledgeDraft)||modal||translationSettingsOpen||storageOpen||vaultPickerOpen||vaultPreparing||desktopSwitching} find={find} focusedAnnotation={focused} activeHighlightId={activeHighlight?.id||null} onSelectHighlight={selectPdfHighlight} sourceFocus={sourceFocus} translationAnchor={translationAnchor} onDismissSource={dismissSourceFocus} historyState={historyState} onHistory={travelHistory} focusTick={focusTick} tocOpen={visiblePanels.navigation} navigationTab={navigationTab} onNavigationTabChange={setNavigationTab} onToggleToc={toggleToc} onBookmarkStateChange={bookmarksChanged} toolbarSlot={toolbarSlot} sidebarNavSlot={sidebarNavSlot} onOverlaySlot={setReaderOverlaySlot} sidebarVisible={visiblePanels.library}/>
         <aside id="notes-panel" style={notebook.style} className={`notes-panel ${visiblePanels.notes?'':'collapsed'}`} aria-label="笔记与批注" inert={opening||!visiblePanels.notes||undefined} onKeyDown={event=>{if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();toggleNotes();}}}>
           {notebook.separator}
-          <div className="v2-rail-header">
-            <div className="panel-tabs" role="tablist" aria-label="阅读工作区内容" onKeyDown={tabKeyboard}>{[['codex','AI',MessageSquare],['annotations','批注',Highlighter],['notes','笔记',Pencil]].map(([value,label,Icon])=><button key={value} id={`tab-${value}`} role="tab" aria-selected={tab===value} aria-controls={`content-${value}`} tabIndex={tab===value?0:-1} className={tab===value?'selected':''} onClick={()=>setTab(value)}><Icon size={13}/> {label}{value==='annotations'&&<span>{annotations.length}</span>}</button>)}</div>
-            <button className="icon-button small" aria-label="关闭阅读工作区" onClick={toggleNotes}><X size={15}/></button>
-          </div>
-          <div id="content-notes" role="tabpanel" aria-labelledby="tab-notes" hidden={tab!=='notes'} className={tab==='notes'?'panel-content':'panel-content invisible'}>{libraryId?<Notes key={`${libraryId}:${current.id}`} libraryId={libraryId} ref={notesRef} document={current} page={page} onJump={number=>{changePage(number);if(window.matchMedia('(max-width:780px)').matches)setShowNotes(false);}} onSaved={savedDoc} onError={notify} onDirtyChange={notesDirtyChanged} storageMode={storage?.mode} onOpenCodexSource={openCodexSource}/>:<p className="panel-loading" role="status">正在核对资料库身份；确认前笔记只读。</p>}</div>
-          <div id="content-codex" role="tabpanel" aria-labelledby="tab-codex" hidden={tab!=='codex'} className={tab==='codex'?'panel-content thread-panel-content':'panel-content invisible'}>{libraryId&&<CodexChat active={tab==='codex'&&visiblePanels.notes&&!opening} key={`${libraryId}:${current.id}`} libraryId={libraryId} document={current} page={page} selection={selection} annotation={chatAnnotation?{...annotations.find(a=>a.id===chatAnnotation.id),focusRequest:chatAnnotation.focusRequest}:null} target={chatTarget} onSaveAnswer={saveCodexAnswer} onSendAnswerToKnowledge={sendCodexToKnowledge} vaultMode={vaultMode} readingSnapshotRef={readingSnapshotRef} onStateChange={chatStateChanged}/>}</div>
-          {tab==='annotations'&&(()=>{
-            const filteredAnnotations=annotations.filter(a=>(annFilter==='all'||(annFilter==='page'?a.page===page:a.kind==='region'))&&(annColor==='all'||a.color===annColor)).sort((a,b)=>a.page-b.page||a.createdAt.localeCompare(b.createdAt));
-            return <div id="content-annotations" role="tabpanel" aria-labelledby="tab-annotations" className="annotations-body">
-              <div className="v2-ann-toolbar" aria-label="批注筛选">
-                <div className="v2-ann-filters">
-                  {[['all','全部'],['page','仅本页'],['region','区域图']].map(([key,label])=><button key={key} type="button" className="v2-filter-pill" aria-pressed={annFilter===key} onClick={()=>setAnnFilter(key)}>{label}</button>)}
-                </div>
-                <div className="v2-ann-color-dots" aria-label="按颜色筛选批注">
-                  {[['yellow','黄色'],['green','绿色'],['pink','粉色']].map(([c,label])=><button key={c} type="button" className={`v2-ann-color-dot ${c}`} aria-label={`筛选${label}批注`} aria-pressed={annColor===c} onClick={()=>setAnnColor(value=>value===c?'all':c)}/>)}
-                </div>
+          {(()=>{
+            const annotatedItems=annotations.filter(a=>!isPureHighlight(a)||Boolean(drafts.edit(a))||editAnnotationRequest?.id===a.id);
+            const pureHighlightItems=annotations.filter(a=>isPureHighlight(a)&&!drafts.edit(a)&&editAnnotationRequest?.id!==a.id);
+            const filteredAnnotations=(annFilter==='highlights'
+              ? pureHighlightItems
+              : annotatedItems.filter(a=>annFilter==='all'||(annFilter==='page'?a.page===page:a.kind==='region'))
+            ).filter(a=>annColor==='all'||a.color===annColor).sort((a,b)=>a.page-b.page||a.createdAt.localeCompare(b.createdAt));
+            const filterTabs=[['all','全部'],['page','仅本页'],['region','区域图']];
+            if(pureHighlightItems.length>0||annFilter==='highlights')filterTabs.push(['highlights',`仅高亮 ${pureHighlightItems.length}`]);
+            return <>
+              <div className="v2-rail-header">
+                <div className="panel-tabs" role="tablist" aria-label="阅读工作区内容" onKeyDown={tabKeyboard}>{[['codex','AI',MessageSquare],['annotations','批注',Highlighter],['notes','笔记',Pencil]].map(([value,label,Icon])=><button key={value} id={`tab-${value}`} role="tab" aria-selected={tab===value} aria-controls={`content-${value}`} tabIndex={tab===value?0:-1} className={tab===value?'selected':''} onClick={()=>setTab(value)}><Icon size={13}/> {label}{value==='annotations'&&<span>{annotatedItems.length}</span>}</button>)}</div>
+                <button className="icon-button small" aria-label="关闭阅读工作区" onClick={toggleNotes}><X size={15}/></button>
               </div>
-              {currentDrafts.filter(draft=>!draft.annotationId).map(draft=><div className="draft-hint" key={draft.target}><p>第 {draft.selection.page} 页有未保存的{draft.selection.kind==='region'?'区域':'文字'}批注草稿。</p><button className="text-button" onClick={()=>restoreNewDraft(draft)}>恢复第 {draft.selection.page} 页批注草稿</button><button className="text-button" onClick={()=>drafts.clear(draft)}>放弃草稿</button></div>)}
-              {currentDrafts.filter(draft=>draft.annotationId&&!annotations.some(annotation=>annotation.id===draft.annotationId)).map(draft=><div className="draft-hint" key={draft.target}><p>对应批注已不在文献中，这份评论草稿仍可复制。</p><textarea readOnly aria-label="已删除批注的评论草稿" value={draft.comment}/><button className="text-button" onClick={()=>drafts.clear(draft)}>放弃草稿</button></div>)}
-              {filteredAnnotations.length?filteredAnnotations.map(a=><AnnotationCard key={a.id} annotation={a} drafts={drafts} onJump={jumpToAnnotation} onUpdate={updateAnnotation} onDelete={deleteAnnotation} onReload={reloadAnnotation} onDiscuss={discussAnnotation} onCopyCitation={copyCitation} onSendToKnowledge={sendAnnotationToKnowledge} vaultMode={vaultMode} libraryId={libraryId} onOpenCodexSource={openCodexSource}/>):<div className="empty-annotations"><Highlighter size={26} strokeWidth={1.25}/><p>{annotations.length?'当前筛选条件下暂无批注。':'给值得回看的地方，留下想法。'}</p><span>{annotations.length?'点击“全部”查看本篇所有批注':'选中文字或框选区域 → 写下评论'}</span></div>}
-              <LegacyDiscussionHistory libraryId={libraryId} documentId={current.id} annotationIds={annotations.map(a=>a.id)}/>
-              {historicalDrafts.length>0&&<details className="historical-drafts"><summary>其他窗口与历史批注草稿（{historicalDrafts.length}）</summary><p>请核对文献与页码后复制评论；这些草稿不会自动载入或覆盖当前窗口。</p>{historicalDrafts.map((draft,index)=><label key={draft.storedKey}>{draft.annotationId?'已有批注评论':`第 ${draft.selection.page} 页${draft.selection.kind==='region'?'区域':'文字'}批注`}<textarea readOnly aria-label={`其他窗口或历史批注草稿 ${index+1}`} value={draft.comment}/></label>)}</details>}
-            </div>;
+              <div id="content-notes" role="tabpanel" aria-labelledby="tab-notes" hidden={tab!=='notes'} className={tab==='notes'?'panel-content':'panel-content invisible'}>{libraryId?<Notes key={`${libraryId}:${current.id}`} libraryId={libraryId} ref={notesRef} document={current} page={page} onJump={number=>{changePage(number);if(window.matchMedia('(max-width:780px)').matches)setShowNotes(false);}} onSaved={savedDoc} onError={notify} onDirtyChange={notesDirtyChanged} storageMode={storage?.mode} onOpenCodexSource={openCodexSource}/>:<p className="panel-loading" role="status">正在核对资料库身份；确认前笔记只读。</p>}</div>
+              <div id="content-codex" role="tabpanel" aria-labelledby="tab-codex" hidden={tab!=='codex'} className={tab==='codex'?'panel-content thread-panel-content':'panel-content invisible'}>{libraryId&&<CodexChat active={tab==='codex'&&visiblePanels.notes&&!opening} key={`${libraryId}:${current.id}`} libraryId={libraryId} document={current} page={page} selection={selection} annotation={chatAnnotation?{...annotations.find(a=>a.id===chatAnnotation.id),focusRequest:chatAnnotation.focusRequest}:null} target={chatTarget} onSaveAnswer={saveCodexAnswer} onSendAnswerToKnowledge={sendCodexToKnowledge} vaultMode={vaultMode} readingSnapshotRef={readingSnapshotRef} onStateChange={chatStateChanged}/>}</div>
+              {tab==='annotations'&&<div id="content-annotations" role="tabpanel" aria-labelledby="tab-annotations" className="annotations-body">
+                <div className="v2-ann-toolbar" aria-label="批注筛选">
+                  <div className="v2-ann-filters">
+                    {filterTabs.map(([key,label])=><button key={key} type="button" className="v2-filter-pill" aria-pressed={annFilter===key} onClick={()=>setAnnFilter(key)}>{label}</button>)}
+                  </div>
+                  <div className="v2-ann-color-dots" aria-label="按颜色筛选批注">
+                    {HIGHLIGHT_COLORS.map(({id:c,label})=><button key={c} type="button" className={`v2-ann-color-dot ${c}`} aria-label={`筛选${label}批注`} title={`筛选${label}`} aria-pressed={annColor===c} onClick={()=>setAnnColor(value=>value===c?'all':c)}/>)}
+                  </div>
+                </div>
+                {currentDrafts.filter(draft=>!draft.annotationId).map(draft=><div className="draft-hint" key={draft.target}><p>第 {draft.selection.page} 页有未保存的{draft.selection.kind==='region'?'区域':'文字'}批注草稿。</p><button className="text-button" onClick={()=>restoreNewDraft(draft)}>恢复第 {draft.selection.page} 页批注草稿</button><button className="text-button" onClick={()=>drafts.clear(draft)}>放弃草稿</button></div>)}
+                {currentDrafts.filter(draft=>draft.annotationId&&!annotations.some(annotation=>annotation.id===draft.annotationId)).map(draft=><div className="draft-hint" key={draft.target}><p>对应批注已不在文献中，这份评论草稿仍可复制。</p><textarea readOnly aria-label="已删除批注的评论草稿" value={draft.comment}/><button className="text-button" onClick={()=>drafts.clear(draft)}>放弃草稿</button></div>)}
+                {filteredAnnotations.length?filteredAnnotations.map(a=><AnnotationCard key={a.id} annotation={a} drafts={drafts} onJump={jumpToAnnotation} onUpdate={updateAnnotation} onDelete={deleteAnnotation} onReload={reloadAnnotation} onDiscuss={discussAnnotation} onCopyCitation={copyCitation} onSendToKnowledge={sendAnnotationToKnowledge} vaultMode={vaultMode} libraryId={libraryId} onOpenCodexSource={openCodexSource} editRequestTick={editAnnotationRequest?.id===a.id?editAnnotationRequest.tick:0} onEditClosed={id=>setEditAnnotationRequest(prev=>prev?.id===id?null:prev)}/>):<div className="empty-annotations"><Highlighter size={26} strokeWidth={1.25}/>{annFilter==='all'&&annColor==='all'&&annotatedItems.length===0&&pureHighlightItems.length>0?<><p>暂无带评论的批注。</p><span>本篇有 {pureHighlightItems.length} 处仅高亮，在 PDF 上点击高亮即可改色、写批注或取消。</span><button type="button" className="text-button empty-highlights-link" onClick={()=>setAnnFilter('highlights')}>查看仅高亮（{pureHighlightItems.length}）</button></>:<><p>{annotatedItems.length||pureHighlightItems.length?'当前筛选条件下暂无批注。':'给值得回看的地方，留下想法。'}</p><span>{annotatedItems.length||pureHighlightItems.length?'点击“全部”查看本篇所有批注':'选中文字或框选区域 → 写下评论'}</span></>}</div>}
+                <LegacyDiscussionHistory libraryId={libraryId} documentId={current.id} annotationIds={annotations.map(a=>a.id)}/>
+                {historicalDrafts.length>0&&<details className="historical-drafts"><summary>其他窗口与历史批注草稿（{historicalDrafts.length}）</summary><p>请核对文献与页码后复制评论；这些草稿不会自动载入或覆盖当前窗口。</p>{historicalDrafts.map((draft,index)=><label key={draft.storedKey}>{draft.annotationId?'已有批注评论':`第 ${draft.selection.page} 页${draft.selection.kind==='region'?'区域':'文字'}批注`}<textarea readOnly aria-label={`其他窗口或历史批注草稿 ${index+1}`} value={draft.comment}/></label>)}</details>}
+              </div>}
+            </>;
           })()}
           {drafts.storageError&&<p className="inline-error" role="alert">浏览器批注草稿无法写入，请保留当前窗口并确认保存成功后再关闭。</p>}
         </aside>
         {opening&&<div className="opening-mask" role="status"><LoaderCircle className="spin"/> 正在打开文献… <button className="secondary-button" onClick={cancelOpen}>取消跳转</button></div>}
       </div>:<section className="welcome"><div className="welcome-kicker"><span/> A QUIET PLACE FOR BIG IDEAS</div><h2>读过的每一页，<br/>都可以<span>有所留下。</span></h2><p>{vaultMode?<>从侧栏打开仓库中的 PDF，或导入新的文献。<br/>已有 PDF 保留原位置，新导入的 PDF 保存到仓库。</>:<>把文献、原文批注和阅读笔记放在一起。<br/>从一篇论文开始，慢慢建立自己的理解。</>}</p><div className="welcome-actions"><button className="primary-button" disabled={documentBusy} onClick={()=>input.current?.click()}><Upload size={17}/> 导入第一篇 PDF <ArrowRight size={17}/></button>{vaultMode?<button className="text-button" disabled={documentBusy} onClick={openVaultPicker}>选择仓库中的 PDF <ArrowUpRight size={15}/></button>:<button className="text-button" disabled={importing} onClick={demo}>先用示例体验 <ArrowUpRight size={15}/></button>}</div><div className="desk-illustration" aria-hidden="true"><div className="book-back"/><div className="paper-card"><span>PAPER / 001</span><h3>The art of<br/>paying attention.</h3><div className="fake-line long"/><div className="fake-line"/><div className="fake-line highlighted"/><div className="fake-line short"/><div className="paper-stamp">read.<br/>think.<br/>keep.</div></div><div className="margin-note">有些句子，<br/>值得多停留一会儿。<span>↖</span></div></div><div className="welcome-features"><span><Search size={15}/> 全文检索</span><span><Highlighter size={15}/> 原文高亮</span><span><Pencil size={15}/> 笔记</span><span><LockKeyhole size={15}/> 完全本地</span></div></section>}
     </main>
-    {selection&&!selectionActionsHidden&&!translationResultOpen&&!knowledgeDraft&&!modal&&!opening&&<div className="selection-bar" aria-label="选区操作" onPointerDown={e=>e.preventDefault()}>{selection.kind==='region'?<ScanLine size={16}/>:<Highlighter size={16}/>}<div className="selection-summary">{selection.kind==='region'?<><span>区域 · 第 {selection.page} 页</span><p>已框选页面区域</p></>:<><span>已选 {selection.quote.length} 字 · 第 {selection.page} 页</span><p title={selection.quote}>{selection.quote}</p></>}</div><div className="v2-quick-highlights" aria-label="一键高亮">{[['yellow','快速黄色高亮'],['green','快速绿色高亮'],['pink','快速粉色高亮']].map(([c,label])=><button key={c} type="button" className={`v2-hl-dot ${c}`} aria-label={label} title={label} disabled={annotationBusy} onClick={()=>void quickHighlight(selection,c)}/>)}</div><>{selection.kind==='region'?<span className="translation-region-hint">图片选区需先识别文字</span>:<button className="text-button translation-action" onClick={()=>translationRef.current?.translate(selection)}>翻译</button>}</><button className="text-button" onClick={()=>void copyCitation(selection)}><Copy size={13}/> 复制引文</button><button className="text-button" title={vaultMode?'保存原图、引文、想法及实际页码':'请先连接 Obsidian 知识库'} disabled={!vaultMode} onClick={()=>setKnowledgeDraft({...selection,documentId:current.id})}>发送到知识库</button><button className="mini-primary" onClick={()=>beginAnnotation(selection)}>{selection.kind==='region'?'添加区域批注':'高亮并批注'}</button><button className="icon-button small" aria-label="取消选择" onClick={()=>{translationRef.current?.closeResult();setSelection(null);window.getSelection()?.removeAllRanges();}}><X size={15}/></button></div>}
+    {selection&&!selectionActionsHidden&&!translationResultOpen&&!knowledgeDraft&&!modal&&!opening&&<div className="selection-bar" aria-label="选区操作" onPointerDown={e=>e.preventDefault()}>{selection.kind==='region'?<ScanLine size={16}/>:<Highlighter size={16}/>}<div className="selection-summary">{selection.kind==='region'?<><span>区域 · 第 {selection.page} 页</span><p>已框选页面区域</p></>:<><span>已选 {selection.quote.length} 字 · 第 {selection.page} 页</span><p title={selection.quote}>{selection.quote}</p></>}</div><div className="v2-quick-highlights" aria-label="一键高亮">{HIGHLIGHT_COLORS.map(({id:c,label})=><button key={c} type="button" className={`v2-hl-dot ${c}`} aria-label={`快速${label}高亮`} title={`快速${label}高亮`} disabled={annotationBusy} onClick={()=>void quickHighlight(selection,c)}/>)}</div><>{selection.kind==='region'?<span className="translation-region-hint">图片选区需先识别文字</span>:<button className="text-button translation-action" onClick={()=>translationRef.current?.translate(selection)}>翻译</button>}</><button className="text-button" onClick={()=>void copyCitation(selection)}><Copy size={13}/> 复制引文</button><button className="text-button" title={vaultMode?'保存原图、引文、想法及实际页码':'请先连接 Obsidian 知识库'} disabled={!vaultMode} onClick={()=>setKnowledgeDraft({...selection,documentId:current.id})}>发送到知识库</button><button className="mini-primary" onClick={()=>beginAnnotation(selection)}>{selection.kind==='region'?'添加区域批注':'高亮并批注'}</button><button className="icon-button small" aria-label="取消选择" onClick={()=>{translationRef.current?.closeResult();setSelection(null);window.getSelection()?.removeAllRanges();}}><X size={15}/></button></div>}
+    <HighlightPopover annotation={!selection&&!translationResultOpen&&!modal&&!knowledgeDraft&&!opening?activeHighlight:null} busy={highlightActionBusy||annotationBusy} onChangeColor={recolorHighlight} onAnnotate={openAnnotationEditorFromPopover} onCopyCitation={copyCitation} onDelete={removeHighlightFromPopover} onClose={()=>setActiveHighlightId(null)}/>
     {knowledgeDraft&&<KnowledgeExport draft={knowledgeDraft} onClose={()=>setKnowledgeDraft(null)} notify={notify}/>}
     <CommandPalette
       open={commandOpen}
@@ -644,7 +697,7 @@ export default function App() {
       onSendToKnowledge={()=>selection&&current&&setKnowledgeDraft({...selection,documentId:current.id})}
       onFocusSearch={focusLibrarySearch}
     />
-    {modal&&selection&&<div className="modal-backdrop" onKeyDown={e=>{if(e.key==='Escape'&&!annotationBusy)setModal(false);if(e.key==='Tab'){const items=[...e.currentTarget.querySelectorAll('button:not(:disabled),textarea')];const first=items[0],last=items.at(-1);if(e.shiftKey&&window.document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&window.document.activeElement===last){e.preventDefault();first?.focus();}}}}><section className="annotation-modal" role="dialog" aria-modal="true" aria-labelledby="annotation-title"><div className="modal-heading"><div><span className="section-eyebrow">LEAVE A THOUGHT</span><h2 id="annotation-title">{selection.kind==='region'?'区域批注':'高亮与批注'} <small>第 {selection.page} 页</small></h2></div><button className="icon-button" disabled={annotationBusy} aria-label="关闭批注窗口" onClick={()=>setModal(false)}><X size={20}/></button></div>{selection.kind==='region'?<figure className="region-preview">{selection.preview&&<img src={selection.preview} alt={`第 ${selection.page} 页框选区域预览`}/>}<figcaption>{selection.restored?'已恢复原页与矩形坐标；浏览器草稿不保存区域图片，请核对页面标记后保存。':'批注绑定这块区域；原始 PDF 保持不变。'}</figcaption></figure>:<blockquote>{selection.quote}</blockquote>}<label className="comment-label" htmlFor="new-comment">你的想法 <span>可选</span></label><textarea autoFocus id="new-comment" aria-label="批注评论" placeholder={selection.kind==='region'?'记录这段内容、公式或图表的疑问与理解（支持 Markdown 与公式）。':'为什么这句话值得留下？（支持 Markdown 与公式）'} maxLength={20000} disabled={Boolean(newDraftRef.current?.attempt)} value={comment} onChange={e=>changeComment(e.target.value)} onKeyDown={e=>{if((e.metaKey||e.ctrlKey)&&e.key==='Enter'&&!e.nativeEvent.isComposing&&!annotationBusy){e.preventDefault();void createAnnotation();}}}/>{newDraftRef.current?.attempt&&<p className="draft-hint">该次保存结果尚未确认，请重试保存或核对文献中的批注后放弃草稿。重试使用同一份内容，避免重复新增。</p>}{drafts.storageError&&<p role="alert" className="inline-error">浏览器草稿无法写入，请保留当前窗口并确认保存成功。</p>}<div className="modal-footer"><button className="text-button" disabled={annotationBusy} onClick={discardNewDraft}>放弃草稿</button><div className="color-picker" aria-label="高亮颜色">{[['yellow','黄色'],['green','绿色'],['pink','粉色']].map(([v,label])=><button key={v} aria-label={label} aria-pressed={color===v} className={`color-choice ${v}`} disabled={annotationBusy||Boolean(newDraftRef.current?.attempt)} onClick={()=>changeColor(v)}>{color===v&&<Check size={15}/>}</button>)}</div><button className="primary-button" disabled={annotationBusy} onClick={createAnnotation}>{annotationBusy?<LoaderCircle className="spin" size={16}/>:selection.kind==='region'?<ScanLine size={16}/>:<Highlighter size={16}/>} 保存批注</button></div></section></div>}
+    {modal&&selection&&<div className="modal-backdrop" onKeyDown={e=>{if(e.key==='Escape'&&!annotationBusy)setModal(false);if(e.key==='Tab'){const items=[...e.currentTarget.querySelectorAll('button:not(:disabled),textarea')];const first=items[0],last=items.at(-1);if(e.shiftKey&&window.document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&window.document.activeElement===last){e.preventDefault();first?.focus();}}}}><section className="annotation-modal" role="dialog" aria-modal="true" aria-labelledby="annotation-title"><div className="modal-heading"><div><span className="section-eyebrow">LEAVE A THOUGHT</span><h2 id="annotation-title">{selection.kind==='region'?'区域批注':'高亮与批注'} <small>第 {selection.page} 页</small></h2></div><button className="icon-button" disabled={annotationBusy} aria-label="关闭批注窗口" onClick={()=>setModal(false)}><X size={20}/></button></div>{selection.kind==='region'?<figure className="region-preview">{selection.preview&&<img src={selection.preview} alt={`第 ${selection.page} 页框选区域预览`}/>}<figcaption>{selection.restored?'已恢复原页与矩形坐标；浏览器草稿不保存区域图片，请核对页面标记后保存。':'批注绑定这块区域；原始 PDF 保持不变。'}</figcaption></figure>:<blockquote>{selection.quote}</blockquote>}<label className="comment-label" htmlFor="new-comment">你的想法 <span>可选</span></label><textarea autoFocus id="new-comment" aria-label="批注评论" placeholder={selection.kind==='region'?'记录这段内容、公式或图表的疑问与理解（支持 Markdown 与公式）。':'为什么这句话值得留下？（支持 Markdown 与公式）'} maxLength={20000} disabled={Boolean(newDraftRef.current?.attempt)} value={comment} onChange={e=>changeComment(e.target.value)} onKeyDown={e=>{if((e.metaKey||e.ctrlKey)&&e.key==='Enter'&&!e.nativeEvent.isComposing&&!annotationBusy){e.preventDefault();void createAnnotation();}}}/>{newDraftRef.current?.attempt&&<p className="draft-hint">该次保存结果尚未确认，请重试保存或核对文献中的批注后放弃草稿。重试使用同一份内容，避免重复新增。</p>}{drafts.storageError&&<p role="alert" className="inline-error">浏览器草稿无法写入，请保留当前窗口并确认保存成功。</p>}<div className="modal-footer"><button className="text-button" disabled={annotationBusy} onClick={discardNewDraft}>放弃草稿</button><div className="color-picker" aria-label="高亮颜色">{HIGHLIGHT_COLORS.map(({id:v,label})=><button key={v} aria-label={label} aria-pressed={color===v} className={`color-choice ${v}`} disabled={annotationBusy||Boolean(newDraftRef.current?.attempt)} onClick={()=>changeColor(v)}>{color===v&&<Check size={15}/>}</button>)}</div><button className="primary-button" disabled={annotationBusy} onClick={createAnnotation}>{annotationBusy?<LoaderCircle className="spin" size={16}/>:selection.kind==='region'?<ScanLine size={16}/>:<Highlighter size={16}/>} 保存批注</button></div></section></div>}
     <VaultPdfPicker open={vaultPickerOpen} onClose={()=>setVaultPickerOpen(false)} onChoose={chooseVaultPdf} busy={vaultOpening||desktopSwitching}/>
     <VaultSettings open={storageOpen} onClose={()=>setStorageOpen(false)} storage={storage} documentTitle={current?.title} onRefresh={refreshVault} onOpenNote={openVaultNote} busy={storageBusy} error={storageError}/>
     <Translation ref={translationRef} libraryId={libraryId} documentId={current?.id} documentTitle={current?.title} page={page} selection={selection} overlaySlot={readerOverlaySlot} onJumpPage={number=>changePage(number)} onModalChange={setTranslationSettingsOpen} onResultChange={setTranslationResultOpen} onAnchorChange={setTranslationAnchor} onHistoryStateChange={setTranslationHistoryState}/>

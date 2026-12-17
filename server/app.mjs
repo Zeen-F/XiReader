@@ -25,11 +25,12 @@ import { createSearchIndex } from './search-index.mjs';
 import { registerThreadsApi, verifyDiscussionPdf } from './threads.mjs';
 import { libraryIdentity } from '../shared/service-identity.mjs';
 import { registerCodexApi } from './codex-api.mjs';
+import { HIGHLIGHT_COLOR_IDS, HIGHLIGHT_COLOR_SET } from '../shared/highlight-colors.mjs';
 
 const rootDir = fileURLToPath(new URL('../', import.meta.url));
 const MAX_PAGES = 2000;
 const MAX_TEXT = 20_000_000;
-const COLORS = new Set(['yellow', 'green', 'pink']);
+const COLORS = HIGHLIGHT_COLOR_SET;
 const ANNOTATION_KINDS = new Set(['text', 'region']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const RETRY_RETENTION_MS = 30 * 86400_000;
@@ -66,7 +67,7 @@ function pageValue(value, count) {
 }
 
 function colorValue(value) {
-  if (!COLORS.has(value)) throw new HttpError(400, '高亮颜色必须是 yellow、green 或 pink。');
+  if (!COLORS.has(value)) throw new HttpError(400, `高亮颜色必须是 ${HIGHLIGHT_COLOR_IDS.join('、')} 之一。`);
   return value;
 }
 

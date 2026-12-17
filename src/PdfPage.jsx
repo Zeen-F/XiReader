@@ -4,6 +4,7 @@ import { FileWarning } from 'lucide-react';
 import { prepareTextLayer } from './selection.js';
 import { rasterRatio } from './reader-layout.js';
 import RegionSelection from './RegionSelection.jsx';
+import { hitTestPageHighlight } from '../shared/highlight-colors.mjs';
 
 function markMatches(container, query) {
   const spans = [...container.querySelectorAll('span')].filter(span => !span.children.length);
@@ -24,12 +25,15 @@ function markMatches(container, query) {
 }
 
 /** A tile owns only its page's rendering tasks and geometry. */
-export default function PdfPage({ pdf, documentId, geometry, layoutCount, captions, annotations, focusedAnnotation, sourceFocus, translationAnchor, find, regionMode, selection, selectionLocked, onSelection, onRegister, onReady, onDimensions, onActivate, onCopy }) {
+export default function PdfPage({ pdf, documentId, geometry, layoutCount, captions, annotations, focusedAnnotation, activeHighlightId, sourceFocus, translationAnchor, find, regionMode, selection, selectionLocked, onSelection, onSelectHighlight, onRegister, onReady, onDimensions, onActivate, onCopy }) {
   const { page, scale, width, height } = geometry;
   const [ready, setReady] = useState(false), [error, setError] = useState('');
+  const [hoveredHighlightId, setHoveredHighlightId] = useState(null);
   const paperRef = useRef(null), canvasRef = useRef(null), textRef = useRef(null);
+  const pointerDownRef = useRef(null);
   const callbacks = useRef({ onRegister, onReady, onDimensions });
   callbacks.current = { onRegister, onReady, onDimensions };
+  const pageAnnotations = annotations.filter(annotation => annotation.page === page);
   useEffect(() => {
     const record = { page, documentId, paper: paperRef.current, text: textRef.current, canvas: canvasRef.current, ready: false };
     callbacks.current.onRegister(page, record);
@@ -84,12 +88,64 @@ export default function PdfPage({ pdf, documentId, geometry, layoutCount, captio
     };
   }, [pdf, documentId, page, scale, layoutCount]);
   useLayoutEffect(() => { if (ready) markMatches(textRef.current, find || ''); }, [ready, find]);
+  useEffect(() => {
+    if (hoveredHighlightId && !pageAnnotations.some(a => a.id === hoveredHighlightId)) setHoveredHighlightId(null);
+  }, [hoveredHighlightId, pageAnnotations]);
+
+  const hitTestEvent = event => {
+    if (!ready || regionMode || selectionLocked || !pageAnnotations.length || !paperRef.current) return null;
+    const bounds = paperRef.current.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return null;
+    const nx = (event.clientX - bounds.left) / bounds.width;
+    const ny = (event.clientY - bounds.top) / bounds.height;
+    return hitTestPageHighlight(pageAnnotations, nx, ny, 3 / bounds.width, 3 / bounds.height);
+  };
+
+  const handlePointerDown = event => {
+    onActivate(page);
+    if (event.button === 0 && !regionMode && !selectionLocked && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+      pointerDownRef.current = { x: event.clientX, y: event.clientY };
+    } else {
+      pointerDownRef.current = null;
+    }
+  };
+
+  const handlePointerMove = event => {
+    if (!ready || regionMode || selectionLocked || !pageAnnotations.length || event.buttons) {
+      if (hoveredHighlightId) setHoveredHighlightId(null);
+      return;
+    }
+    const matched = hitTestEvent(event);
+    const nextId = matched?.id || null;
+    if (nextId !== hoveredHighlightId) setHoveredHighlightId(nextId);
+  };
+
+  const handlePointerUp = event => {
+    const down = pointerDownRef.current;
+    pointerDownRef.current = null;
+    if (!down || !onSelectHighlight || regionMode || selectionLocked || event.button !== 0) return;
+    if (Math.hypot(event.clientX - down.x, event.clientY - down.y) >= 5) return;
+    const native = window.getSelection();
+    if (native && !native.isCollapsed && native.toString().trim()) return;
+    const matched = hitTestEvent(event);
+    onSelectHighlight(matched || null);
+  };
+
   return <div className="pdf-tile" style={{ width }}>
-    <div className={`pdf-paper ${ready ? '' : 'is-loading'}`} style={{ width, height }} ref={paperRef} data-page={page} onPointerDownCapture={() => onActivate(page)}>
+    <div
+      className={`pdf-paper ${ready ? '' : 'is-loading'} ${hoveredHighlightId ? 'has-hovered-highlight' : ''}`}
+      style={{ width, height }}
+      ref={paperRef}
+      data-page={page}
+      onPointerDownCapture={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerLeave={() => { if (hoveredHighlightId) setHoveredHighlightId(null); }}
+      onPointerUp={handlePointerUp}
+    >
       <div ref={canvasRef}/>
       <div className="textLayer" ref={textRef} tabIndex={0} aria-label="PDF 本页文字" onCopy={onCopy}/>
       {error && <div className="pdf-tile-error" role="alert"><FileWarning size={16}/>{error}</div>}
-      {ready && <div className="highlight-layer" aria-hidden="true">{annotations.filter(annotation => annotation.page === page).flatMap(annotation => annotation.rects.map((rect, index) => <span key={`${annotation.id}-${index}`} className={`highlight-rect ${annotation.color} ${annotation.kind === 'region' ? 'region-annotation' : ''} ${focusedAnnotation === annotation.id ? 'focused' : ''}`} data-annotation={annotation.id} style={{ left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.width * 100}%`, height: `${rect.height * 100}%` }}/>))}</div>}
+      {ready && <div className="highlight-layer" aria-hidden="true">{pageAnnotations.flatMap(annotation => annotation.rects.map((rect, index) => <span key={`${annotation.id}-${index}`} className={`highlight-rect ${annotation.color} ${annotation.kind === 'region' ? 'region-annotation' : ''} ${focusedAnnotation === annotation.id ? 'focused' : ''} ${hoveredHighlightId === annotation.id ? 'is-hovered' : ''} ${activeHighlightId === annotation.id ? 'is-active-popover' : ''}`} data-annotation={annotation.id} style={{ left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.width * 100}%`, height: `${rect.height * 100}%` }}/>))}</div>}
       {ready && sourceFocus?.documentId === documentId && sourceFocus.page === page && <div className="source-focus-layer" aria-label={`来源选区，PDF 第 ${page} 页`}>{sourceFocus.rects.map((rect,index)=><span key={`${sourceFocus.captureId}-${index}`} className="source-focus-rect" data-source-capture={sourceFocus.captureId} style={{left:`${rect.x*100}%`,top:`${rect.y*100}%`,width:`${rect.width*100}%`,height:`${rect.height*100}%`}}/>)}</div>}
       {ready && translationAnchor?.documentId === documentId && translationAnchor.page === page && translationAnchor.rects?.length > 0 && <div className="translation-anchor-layer" aria-hidden="true">{translationAnchor.rects.map((rect, index) => <span key={`trans-${index}`} className="translation-anchor-rect" style={{ left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.width * 100}%`, height: `${rect.height * 100}%` }}/>)}</div>}
       {ready && regionMode && <RegionSelection enabled={!selectionLocked} documentId={documentId} page={page} canvasRef={canvasRef} selection={selection} onSelection={onSelection}/>}

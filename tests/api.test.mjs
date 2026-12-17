@@ -202,12 +202,17 @@ test('Paperdesk preserves a complete local reading workflow', async (t) => {
     assert.equal(changed.comment, '');
     assert.equal(changed.color, 'green');
     assert.deepEqual(changed.rects, annotation.rects);
-    assert.equal((await request(`/api/documents/${documentId}/annotations/${annotationId}`, { method: 'PATCH', body: { comment: annotation.comment } })).status, 200);
+    for (const extraColor of ['blue', 'purple', 'orange']) {
+      const recolored = await request(`/api/documents/${documentId}/annotations/${annotationId}`, { method: 'PATCH', body: { color: extraColor } });
+      assert.equal(recolored.status, 200);
+      assert.equal((await recolored.json()).annotation.color, extraColor);
+    }
+    assert.equal((await request(`/api/documents/${documentId}/annotations/${annotationId}`, { method: 'PATCH', body: { comment: annotation.comment, color: 'green' } })).status, 200);
   });
 
   await t.test('invalid page, color, and out-of-page geometry cannot create highlights', async () => {
     const invalid = [
-      { page: 0 }, { page: 3 }, { page: 1.2 }, { color: 'purple' }, { rects: [] },
+      { page: 0 }, { page: 3 }, { page: 1.2 }, { color: 'magenta' }, { rects: [] },
       { rects: [{ x: -0.1, y: 0.2, width: 0.3, height: 0.02 }] },
       { rects: [{ x: 0.9, y: 0.2, width: 0.3, height: 0.02 }] },
       { rects: [{ x: 0.1, y: 0.99, width: 0.3, height: 0.02 }] },

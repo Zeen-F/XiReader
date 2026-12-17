@@ -1,6 +1,8 @@
+import { HIGHLIGHT_COLOR_SET } from '../shared/highlight-colors.mjs';
+
 const PREFIX = 'paperdesk-annotation-draft-';
 const POINTER = 'paperdesk-annotation-slot-';
-const COLORS = new Set(['yellow', 'green', 'pink']);
+const COLORS = HIGHLIGHT_COLOR_SET;
 const uuid = () => crypto.randomUUID();
 const RETRY_WINDOW = 30 * 24 * 60 * 60 * 1000 - 5 * 60 * 1000;
 

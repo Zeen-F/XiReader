@@ -1,3 +1,4 @@
+import { isPureHighlight } from '../shared/highlight-colors.mjs';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Bookmark, Command, Download, FileText, Highlighter, Languages, Library, ListTree, Maximize2, Moon, ScanLine, Search, Send, Sun, X } from 'lucide-react';
 
@@ -126,12 +127,12 @@ export default function CommandPalette({
           run: () => onJumpPage(bm.page),
         });
       }
-      // 5. Current Annotations
+      // 5. Current Annotations & Highlights
       for (const ann of annotations) {
         if (!match(ann.quote, ann.comment, `第 ${ann.page} 页`)) continue;
         list.push({
           id: `ann:${ann.id}`,
-          group: '当前批注',
+          group: isPureHighlight(ann) ? '当前高亮' : '当前批注',
           label: ann.comment || ann.quote || `区域批注 · 第 ${ann.page} 页`,
           meta: `P.${ann.page}`,
           icon: ann.kind === 'region' ? ScanLine : Highlighter,

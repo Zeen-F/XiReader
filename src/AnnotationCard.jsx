@@ -1,6 +1,7 @@
 import LegacyDiscussionHistory from './LegacyDiscussionHistory.jsx';
 import CodexMarkdown from './codex-markdown.jsx';
 import { codexMessageSources } from '../shared/codex-message-source.mjs';
+import { HIGHLIGHT_COLORS } from '../shared/highlight-colors.mjs';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -9,7 +10,7 @@ import {
 } from 'lucide-react';
 
 const SOURCE_LINK_LINE = /^\s*\[查看原对话\]\((xireader-message:\/\/[^()\s]+)\)\s*$/gim;
-const COLORS = [['yellow', '黄色'], ['green', '绿色'], ['pink', '粉色']];
+const COLORS = HIGHLIGHT_COLORS.map(({ id, label }) => [id, label]);
 const FORMATS = [
   [Bold, '加粗', '**', '**'],
   [List, '列表', '- ', ''],
@@ -38,6 +39,8 @@ export default function AnnotationCard({
   vaultMode = false,
   libraryId,
   onOpenCodexSource,
+  editRequestTick = 0,
+  onEditClosed,
 }) {
   const initial = useRef(drafts.edit(annotation));
   const [editing, setEditing] = useState(Boolean(initial.current));
@@ -52,7 +55,9 @@ export default function AnnotationCard({
   const [collapsed, setCollapsed] = useState(false);
   const alive = useRef(true);
   const editorRef = useRef(null);
+  const cardRef = useRef(null);
   const shouldFocusEditor = useRef(false);
+  const handledEditTick = useRef(0);
 
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
@@ -83,7 +88,23 @@ export default function AnnotationCard({
     setEditing(false);
     setExpandedEditor(false);
     setPreview(false);
+    onEditClosed?.(annotation.id);
   };
+
+  useEffect(() => {
+    if (!editRequestTick || editRequestTick === handledEditTick.current) return;
+    handledEditTick.current = editRequestTick;
+    if (busy) return;
+    const existing = drafts.edit(annotation);
+    setComment(existing?.comment ?? annotation.comment);
+    setColor(existing?.color ?? annotation.color);
+    setPreview(false);
+    setError('');
+    setExpandedEditor(false);
+    shouldFocusEditor.current = true;
+    setEditing(true);
+    requestAnimationFrame(() => cardRef.current?.scrollIntoView({ block: 'nearest' }));
+  }, [editRequestTick, busy, annotation, drafts]);
 
   // Auto-focus and size inline textarea comfortably when opening or expanding edit mode.
   useLayoutEffect(() => {
@@ -162,6 +183,7 @@ export default function AnnotationCard({
     setPreview(false);
     setError('');
     setConflicted(false);
+    onEditClosed?.(annotation.id);
   };
 
   const save = async () => {
@@ -192,6 +214,7 @@ export default function AnnotationCard({
           setExpandedEditor(false);
           setPreview(false);
           setConflicted(false);
+          onEditClosed?.(annotation.id);
         }
       } else if (retained && retained.baseUpdatedAt === snapshot.baseUpdatedAt) {
         drafts.write({ ...retained, baseUpdatedAt: next.updatedAt, baseComment: next.comment, baseColor: next.color });
@@ -339,7 +362,7 @@ export default function AnnotationCard({
   const longComment = displayComment.length > 520 || displayComment.split('\n').length > 14;
 
   return (
-    <article data-annotation-id={annotation.id} className={`annotation-card border-${editing ? color : annotation.color}`}>
+    <article ref={cardRef} data-annotation-id={annotation.id} className={`annotation-card border-${editing ? color : annotation.color}`}>
       <div className="annotation-top">
         <button className="page-link" onClick={() => onJump(annotation)}>第 {annotation.page} 页 <ArrowUpRight size={12} /></button>
         <div>

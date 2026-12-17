@@ -1563,8 +1563,27 @@ body {
 
 .v2-hl-dot.yellow { background: #f5ce52; }
 .v2-hl-dot.green { background: #64c28e; }
+.v2-hl-dot.blue { background: #6aaef5; }
+.v2-hl-dot.purple { background: #b48ced; }
+.v2-hl-dot.orange { background: #f4a259; }
 .v2-hl-dot.pink { background: #e3849a; }
 .v2-hl-dot:hover { transform: scale(1.12); }
+
+.color-choice.yellow { background: #f5ce52; color: #2b240b; }
+.color-choice.green { background: #64c28e; color: #0e2c1c; }
+.color-choice.blue { background: #6aaef5; color: #0f2540; }
+.color-choice.purple { background: #b48ced; color: #261442; }
+.color-choice.orange { background: #f4a259; color: #3b1e06; }
+.color-choice.pink { background: #e3849a; color: #3b121c; }
+
+.highlight-rect.green { background: #79d9a4; }
+.highlight-rect.blue { background: #8fc7f8; }
+.highlight-rect.purple { background: #c9aef5; }
+.highlight-rect.orange { background: #f8bc7c; }
+.highlight-rect.pink { background: #f29eb0; }
+.highlight-rect.is-hovered { opacity: 0.56; }
+.highlight-rect.is-active-popover { opacity: 0.62; box-shadow: 0 0 0 1.5px rgba(20, 24, 28, 0.35); }
+.pdf-paper.has-hovered-highlight .textLayer { cursor: pointer; }
 
 /* ==================== ANNOTATIONS FILTER BAR & CARD ACTIONS ==================== */
 .annotations-body {
@@ -1632,6 +1651,9 @@ body {
 
 .v2-ann-color-dot.yellow { background: #f5ce52; }
 .v2-ann-color-dot.green { background: #64c28e; }
+.v2-ann-color-dot.blue { background: #6aaef5; }
+.v2-ann-color-dot.purple { background: #b48ced; }
+.v2-ann-color-dot.orange { background: #f4a259; }
 .v2-ann-color-dot.pink { background: #e3849a; }
 .v2-ann-color-dot[aria-pressed="true"] {
   outline: 2px solid var(--accent);
@@ -2059,6 +2081,107 @@ body {
 .annotation-edit.is-modal-editor .annotation-edit-preview {
   min-height: 280px;
   max-height: 52dvh;
+}
+
+.empty-highlights-link {
+  margin-top: 10px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.empty-highlights-link:hover {
+  background: var(--accent-soft);
+}
+
+/* ==================== PDF DIRECT HIGHLIGHT CLICK POPOVER ==================== */
+.pdf-highlight-popover {
+  position: fixed;
+  z-index: 46;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-float);
+  max-width: calc(100vw - 24px);
+  flex-wrap: wrap;
+}
+
+.highlight-popover-colors {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 2px;
+}
+
+.highlight-popover-colors .v2-hl-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+  color: #191c20;
+}
+
+.highlight-popover-colors .v2-hl-dot[aria-pressed="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 1.5px;
+}
+
+.highlight-popover-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--line-strong);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.highlight-popover-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.highlight-popover-btn.icon-only {
+  padding: 0 6px;
+  color: var(--ink-2);
+}
+
+.highlight-popover-btn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.highlight-popover-btn.danger {
+  color: var(--error-ink);
+}
+
+.highlight-popover-btn.danger:hover {
+  background: var(--error-bg);
+  color: var(--error-ink);
+}
+
+.highlight-popover-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--ink-2);
 }
 
 /* ==================== GLOBAL ⌘K COMMAND PALETTE ==================== */
