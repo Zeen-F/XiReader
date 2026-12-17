@@ -16,7 +16,7 @@ GlobalWorkerOptions.workerSrc = workerUrl;
 const FALLBACK_PAGE = { width: 612, height: 792 };
 const endpointLayer = node => (node?.nodeType === 1 ? node : node?.parentElement)?.closest('.pdf-paper .textLayer');
 
-export default function Reader({ readingSnapshotRef, regionPreviewRef, document, page, onPage, annotations, selection, onSelection, selectionLocked: externalSelectionLocked, find, focusedAnnotation, sourceFocus, onDismissSource, historyState, onHistory, focusTick, tocOpen, navigationTab: controlledNavTab, onNavigationTabChange, onToggleToc, onBookmarkStateChange, toolbarSlot, sidebarNavSlot, sidebarVisible = true }) {
+export default function Reader({ readingSnapshotRef, regionPreviewRef, document, page, onPage, annotations, selection, onSelection, selectionLocked: externalSelectionLocked, find, focusedAnnotation, sourceFocus, translationAnchor, onDismissSource, historyState, onHistory, focusTick, tocOpen, navigationTab: controlledNavTab, onNavigationTabChange, onToggleToc, onBookmarkStateChange, toolbarSlot, sidebarNavSlot, onOverlaySlot, sidebarVisible = true }) {
   const [displayOpen, setDisplayOpen] = useState(false);
   const displayButton = useRef(null);
   const [preferences, setPreferences] = useState(readDisplayPreferences);
@@ -389,7 +389,7 @@ export default function Reader({ readingSnapshotRef, regionPreviewRef, document,
     const handler = event => {
       const state = latest.current;
       if (state.mode !== 'paged' || state.selectionLocked || state.selection || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
-      if (event.target.closest('input,textarea,select,button,[contenteditable="true"]')) return;
+      if (event.target.closest('input,textarea,select,button,[contenteditable="true"],.translation-card,.translation-history-window')) return;
       const direction = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
       if (!direction) return;
       const next = groupStart(state.page, state.count) + direction * state.count;
@@ -452,7 +452,7 @@ export default function Reader({ readingSnapshotRef, regionPreviewRef, document,
           return;
         }
       }
-      if (inEditable || event.target.closest('button') || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (inEditable || event.target.closest('button,.translation-card,.translation-history-window') || event.metaKey || event.ctrlKey || event.altKey) return;
       if ((event.key === 'r' || event.key === 'R') && !event.shiftKey) {
         event.preventDefault();
         toggleRegion();
@@ -499,13 +499,14 @@ export default function Reader({ readingSnapshotRef, regionPreviewRef, document,
         {pdf && loadedId === document.id && shownGroups.map(group => {
           const index = (group.start - 1) / count;
           return <div className={`pdf-group ${mountedSet.has(index) ? '' : 'pdf-group-unmounted'}`} key={group.start} data-group-start={group.start} ref={node => { groupsRef.current[index] = node; }} style={{ width: group.width, minHeight: group.height, gridTemplateColumns: group.columnWidths.map(value => `${value}px`).join(' '), gap: PAGE_GAP }}>
-            {mountedSet.has(index) ? group.pages.map(geometry => <PdfPage key={`${document.id}:${geometry.page}`} pdf={pdf} documentId={document.id} geometry={geometry} layoutCount={count} captions={count > 1} annotations={annotations} focusedAnnotation={focusedAnnotation} sourceFocus={sourceFocus} find={find} regionMode={regionMode} selection={selection} selectionLocked={selectionLocked} onSelection={acceptSelection} onRegister={registerTile} onReady={markReady} onDimensions={rememberDimensions} onActivate={activateTile} onCopy={copySelection}/>) : <div className="pdf-group-placeholder" aria-label={`第 ${group.start} 至 ${group.pages.at(-1).page} 页`} style={{ gridColumn: '1 / -1', height: group.height }}>第 {group.start}{group.pages.length > 1 ? `–${group.pages.at(-1).page}` : ''} 页</div>}
+            {mountedSet.has(index) ? group.pages.map(geometry => <PdfPage key={`${document.id}:${geometry.page}`} pdf={pdf} documentId={document.id} geometry={geometry} layoutCount={count} captions={count > 1} annotations={annotations} focusedAnnotation={focusedAnnotation} sourceFocus={sourceFocus} translationAnchor={translationAnchor} find={find} regionMode={regionMode} selection={selection} selectionLocked={selectionLocked} onSelection={acceptSelection} onRegister={registerTile} onReady={markReady} onDimensions={rememberDimensions} onActivate={activateTile} onCopy={copySelection}/>) : <div className="pdf-group-placeholder" aria-label={`第 ${group.start} 至 ${group.pages.at(-1).page} 页`} style={{ gridColumn: '1 / -1', height: group.height }}>第 {group.start}{group.pages.length > 1 ? `–${group.pages.at(-1).page}` : ''} 页</div>}
           </div>;
         })}
         {selectionError && <p className="pdf-selection-error" role="status">{selectionError}</p>}
         {!document.textAvailable && <p className="scan-notice">这份 PDF 没有可提取的文字。点击“区域批注”，拖动框选图片、公式或文字区域并添加评论；仍可写笔记。区域批注不会识别图片中的文字。</p>}
         <div className="page-footer">{document.filename} <span>·</span> {page} / {document.pageCount}</div>
       </div>
+      {onOverlaySlot && <div className="reader-overlay-slot" ref={onOverlaySlot}/>}
     </div>
   </section>;
 }
