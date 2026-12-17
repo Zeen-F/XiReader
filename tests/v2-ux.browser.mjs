@@ -114,14 +114,49 @@ export async function v2UxWorkflow({ browser, base, documentId }) {
     await filterBar.getByRole('button', { name: '筛选绿色批注', exact: true }).click();
     const greenCard = page.locator('.annotation-card.border-green').first();
     await expect(greenCard).toBeVisible();
-    await greenCard.getByRole('button', { name: '编辑批注', exact: true }).click();
-    await greenCard.getByRole('textbox', { name: '编辑批注内容', exact: true }).fill('复位后：\n\\[\nV_X=V_Y=V_{DD}\n\\]\n差分电压为 $V_X - V_Y = 0$。');
+    const editedId = await greenCard.getAttribute('data-annotation-id');
+    // Empty quick-highlight prompt enters edit mode directly and focuses editor
+    await greenCard.getByRole('button', { name: /点击添加批注/ }).click();
+    const inlineEditor = greenCard.getByRole('textbox', { name: '编辑批注内容', exact: true });
+    await expect(inlineEditor).toBeFocused();
+    await inlineEditor.fill('复位后：\n\\[\nV_X=V_Y=V_{DD}\n\\]\n差分电压为 $V_X - V_Y = 0$。');
+    await greenCard.getByRole('button', { name: '预览', exact: true }).click();
+    await expect(greenCard.locator('.annotation-edit-preview .katex-display')).toHaveCount(1);
+    await greenCard.getByRole('button', { name: '编辑', exact: true }).click();
     await greenCard.getByRole('button', { name: '保存', exact: true }).click();
     await expect(greenCard.locator('.codex-math-block .katex-display')).toHaveCount(1);
     await expect(greenCard.locator('.codex-math-inline .katex')).toHaveCount(1);
     await expect(greenCard.locator('.annotation-comment')).not.toContainText('\\[');
+
+    // Clear filters, then perform a second edit via bottom action bar + expanded modal + color change + Ctrl+Enter
     await filterBar.getByRole('button', { name: '全部', exact: true }).click();
     await filterBar.getByRole('button', { name: '筛选绿色批注', exact: true }).click();
+    const editedCard = page.locator(`.annotation-card[data-annotation-id="${editedId}"]`);
+    await editedCard.locator('.v2-ann-card-actions').getByRole('button', { name: '编辑', exact: true }).click();
+    await editedCard.getByRole('button', { name: '放大编辑批注', exact: true }).click();
+    const editModal = page.getByRole('dialog', { name: '编辑批注窗口', exact: true });
+    await expect(editModal).toBeVisible();
+    const modalTextbox = editModal.getByRole('textbox', { name: '编辑批注内容', exact: true });
+    await expect(modalTextbox).toBeFocused();
+    await modalTextbox.fill('二次修改：\\(T\\_{skew} = \\Delta T_1 + \\Delta T_2\\)');
+    await editModal.getByRole('button', { name: '高亮颜色：粉色', exact: true }).click();
+    await modalTextbox.press('Control+Enter');
+    await expect(editModal).toHaveCount(0);
+    await expect(editedCard).toHaveClass(/border-pink/);
+    await expect(editedCard.locator('.annotation-comment')).toContainText('二次修改');
+    await expect(editedCard.locator('.codex-math-inline .katex')).toHaveCount(1);
+    await expect(editedCard.locator('.katex-error')).toHaveCount(0);
+
+    // Escape exits expanded modal -> inline edit -> reading view without collapsing #notes-panel
+    await editedCard.locator('.v2-ann-card-actions').getByRole('button', { name: '编辑', exact: true }).click();
+    await editedCard.getByRole('button', { name: '放大编辑批注', exact: true }).click();
+    await expect(editModal).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(editModal).toHaveCount(0);
+    await expect(editedCard.getByRole('textbox', { name: '编辑批注内容', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(editedCard.getByRole('textbox', { name: '编辑批注内容', exact: true })).toHaveCount(0);
+    await expect(page.locator('#notes-panel')).not.toHaveClass(/collapsed/);
 
     // 4. Sidebar resize & compact shelf toggle
     const separator = page.getByRole('separator', { name: '调整文献栏宽度', exact: true });

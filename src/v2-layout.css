@@ -1865,6 +1865,202 @@ body {
   color: var(--muted);
 }
 
+.annotation-add-comment-btn {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  padding: 4px 6px;
+  margin: 0 -6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.annotation-add-comment-btn:hover {
+  background: var(--hover);
+  color: var(--ink-2);
+}
+
+.annotation-top .icon-button.active,
+.v2-ann-action-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+}
+
+.annotation-edit {
+  margin-top: 4px;
+}
+
+.annotation-edit-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+
+.annotation-edit-modes {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--subtle);
+}
+
+.annotation-edit-modes button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 11px;
+}
+
+.annotation-edit-modes button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.annotation-edit-formats {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.annotation-edit-formats button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 11px;
+}
+
+.annotation-edit-formats button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--accent);
+}
+
+.annotation-format-text-btn {
+  font-family: "SF Mono", ui-monospace, monospace;
+  font-weight: 600;
+  font-size: 10.5px !important;
+}
+
+.annotation-expand-editor-btn {
+  margin-left: auto;
+}
+
+.annotation-edit textarea {
+  min-height: 120px;
+  border-radius: 7px;
+  line-height: 1.68;
+  font-size: 13px;
+  padding: 9px 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  width: 100%;
+  resize: vertical;
+}
+
+.annotation-edit textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.annotation-edit-preview {
+  min-height: 120px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+}
+
+.annotation-edit-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.annotation-edit-footer .button-row {
+  margin-top: 0;
+  margin-left: auto;
+}
+
+.annotation-edit-colors {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.annotation-edit-colors .v2-hl-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  color: #191c20;
+}
+
+.annotation-edit-colors .v2-hl-dot[aria-pressed="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.annotation-edit-modal {
+  width: min(680px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  display: flex;
+  flex-direction: column;
+  padding: 20px 22px;
+  overflow: auto;
+}
+
+.annotation-edit-modal-quote {
+  margin: 10px 0 12px !important;
+  max-height: 110px !important;
+  font-size: 12.5px !important;
+  line-height: 1.65 !important;
+  padding: 9px 12px !important;
+  border-radius: 7px !important;
+  background: var(--surface-subtle) !important;
+  color: var(--ink-muted) !important;
+  border: 1px solid var(--line) !important;
+  border-left: 3px solid var(--accent) !important;
+  overflow-y: auto;
+}
+
+.annotation-edit.is-modal-editor textarea {
+  min-height: 280px;
+  max-height: 52dvh;
+  padding: 11px 13px;
+  font-size: 13.5px;
+  line-height: 1.75;
+}
+
+.annotation-edit.is-modal-editor .annotation-edit-preview {
+  min-height: 280px;
+  max-height: 52dvh;
+}
+
 /* ==================== GLOBAL ⌘K COMMAND PALETTE ==================== */
 .cmd-palette-backdrop {
   align-items: flex-start;
