@@ -10,6 +10,9 @@
 .region-draft-rect{position:absolute;border:2px dashed #6d8456;background:#9bae7d20;pointer-events:none;box-shadow:0 0 0 1px #ffffffe0 inset}
 .highlight-rect.region-annotation{opacity:1;border:2px solid #b59644;border-radius:2px;background:#f6d46318}
 .highlight-rect.region-annotation.green{border-color:#72976a;background:#a2c49d18}
+.highlight-rect.region-annotation.blue{border-color:#4b86c7;background:#8fc7f818}
+.highlight-rect.region-annotation.purple{border-color:#8b64c4;background:#c9aef518}
+.highlight-rect.region-annotation.orange{border-color:#cf7d34;background:#f8bc7c18}
 .highlight-rect.region-annotation.pink{border-color:#bd7783;background:#eab2ba18}
 .highlight-rect.region-annotation.focused{opacity:1;box-shadow:0 0 0 2px #5263448c;background:#dbe7c82e}
 @container(max-width:700px){.reader-tools{gap:4px}.region-toggle{padding:7px 5px}.reader.region-mode .reader-hint{display:none}}

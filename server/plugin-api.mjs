@@ -94,10 +94,11 @@ function validPng(bytes) {
   } catch { return false; }
 }
 
-export function registerPluginApi({ app, db, dataDir, documentOr404, serializeDocument, transaction, HttpError, objectBody, stringValue, pageValue, rectanglesValue, verifyEvidenceDocument }) {
+export function registerPluginApi({ app, reader, revoke, readingDocument, db, dataDir, documentOr404, serializeDocument, transaction, HttpError, objectBody, stringValue, pageValue, rectanglesValue, verifyEvidenceDocument }) {
   const instanceId = randomUUID();
   const libraryId = libraryIdentity(dataDir);
   const sessions = new Map();
+  const publishing = new Map();
   const requests = new Map();
   const findPage = db.prepare('SELECT text FROM pages WHERE document_id = ? AND page = ?');
   const saveNotes = db.prepare('UPDATE documents SET notes_zh = ?, notes_en = ?, updated_at = ? WHERE id = ?');
@@ -141,24 +142,44 @@ export function registerPluginApi({ app, db, dataDir, documentOr404, serializeDo
     return { sessionId: session.sessionId, documentId: session.documentId, page: session.page, updatedAt: session.updatedAt };
   }
 
-  app.get('/api/plugin/status', (_req, res) => res.json({ service: 'paperdesk', apiVersion: SERVICE_API_VERSION, instanceId, libraryId, productVersion: PRODUCT_VERSION, launcherProtocol: LAUNCHER_PROTOCOL }));
-  app.get('/api/documents/:id/pages/:page', (req, res) => {
-    const doc = documentOr404(req.params.id);
+  reader.get('/api/plugin/status', (_req, res) => res.json({ service: 'paperdesk', apiVersion: SERVICE_API_VERSION, instanceId, libraryId, productVersion: PRODUCT_VERSION, launcherProtocol: LAUNCHER_PROTOCOL }));
+  reader.get('/api/documents/:id/pages/:page', async (req, res) => {
+    const doc = await readingDocument(req.params.id);
     if (!/^[1-9]\d*$/.test(req.params.page)) throw new HttpError(400, '页码必须是正整数。');
     const page = pageValue(Number(req.params.page), doc.page_count);
     const text = findPage.get(doc.id, page)?.text ?? '';
     res.json({ documentId: doc.id, page, text, textAvailable: Boolean(text.trim()) });
   });
-  app.post('/api/reader-sessions/:sessionId', (req, res) => {
+  reader.post('/api/reader-sessions/:sessionId', async (req, res) => {
     const sessionId = uuidValue(req.params.sessionId, '阅读会话 ID');
     const body = objectBody(req.body, ['documentId', 'page', 'selection', 'notesDirty', 'visible', 'expectedLibraryId', 'expectedPdfSha256', 'selectionId']);
     if (body.expectedLibraryId !== undefined && body.expectedLibraryId !== libraryId) throw new HttpError(409, '文献库身份已改变，未共享选区。请刷新后重新核对。');
-    const doc = documentOr404(uuidValue(body.documentId, '文献 ID'));
-    if (body.expectedPdfSha256 !== undefined && body.expectedPdfSha256 !== doc.sha256) throw new HttpError(409, '来源 PDF 的身份已改变，未共享选区。');
-    const page = pageValue(body.page, doc.page_count);
+    const documentId = uuidValue(body.documentId, '文献 ID');
     if (typeof body.notesDirty !== 'boolean' || typeof body.visible !== 'boolean') throw new HttpError(400, 'notesDirty 和 visible 必须是布尔值。');
     const selection = selectionValue(body.selection);
     const selectionId = body.selectionId === undefined ? null : uuidValue(body.selectionId, '共享选区 ID');
+    // Clearing a share or hiding a window must take effect even if the next
+    // document read fails. Never restore the old evidence on a failed refresh.
+    const previous = sessions.get(sessionId);
+    if (previous && (!body.visible || previous.documentId !== documentId ||
+        (previous.selection && (!selection || previous.selectionId !== selectionId)))) {
+      sessions.delete(sessionId);
+    }
+    // Refresh can await PDF parsing. A newer heartbeat, timeout or revoke
+    // during that wait must win, including when the first publish is pending.
+    const ticket = Symbol(), receivedAt = Date.now();
+    publishing.set(sessionId, ticket);
+    let doc;
+    try {
+      doc = await readingDocument(documentId);
+      if (res.destroyed || publishing.get(sessionId) !== ticket || Date.now() - receivedAt >= SESSION_TTL) {
+        throw new HttpError(409, '阅读状态已更新、撤销或过期。');
+      }
+    } finally {
+      if (publishing.get(sessionId) === ticket) publishing.delete(sessionId);
+    }
+    if (body.expectedPdfSha256 !== undefined && body.expectedPdfSha256 !== doc.sha256) throw new HttpError(409, '来源 PDF 的身份已改变，未共享选区。');
+    const page = pageValue(body.page, doc.page_count);
     prune();
     let evidence = null;
     if (selection && (body.expectedLibraryId !== undefined || body.expectedPdfSha256 !== undefined)) {
@@ -166,8 +187,8 @@ export function registerPluginApi({ app, db, dataDir, documentOr404, serializeDo
       try { evidence = createEvidenceSnapshot({ libraryId, document: serializeDocument(doc), selection: { ...selection, documentId: doc.id, page }, sessionId }); }
       catch (error) { throw new HttpError(400, error.message); }
       // Verify bytes on a new explicit selection, not on every unchanged heartbeat.
-      const previous = sessions.get(sessionId);
-      if (!selectionId || previous?.selectionId !== selectionId || !previous?.evidence || JSON.stringify(previous.evidence) !== JSON.stringify(evidence)) {
+      const current = sessions.get(sessionId);
+      if (!selectionId || current?.selectionId !== selectionId || !current?.evidence || JSON.stringify(current.evidence) !== JSON.stringify(evidence)) {
         if (typeof verifyEvidenceDocument !== 'function') throw new HttpError(503, '来源校验暂不可用，选区未共享。');
         verifyEvidenceDocument(doc);
       }
@@ -179,13 +200,14 @@ export function registerPluginApi({ app, db, dataDir, documentOr404, serializeDo
     sessions.set(sessionId, session);
     res.json({ session: summary(session), document: serializeDocument(doc), libraryId, evidence });
   });
-  app.delete('/api/reader-sessions/:sessionId', (req, res) => {
+  revoke.delete('/api/reader-sessions/:sessionId', (req, res) => {
     const sessionId = uuidValue(req.params.sessionId, '阅读会话 ID');
     prune();
+    publishing.delete(sessionId);
     sessions.delete(sessionId);
     res.json({ ok: true });
   });
-  app.get('/api/reader-context', (req, res) => {
+  reader.get('/api/reader-context', async (req, res) => {
     prune();
     let session;
     if (Object.hasOwn(req.query, 'sessionId')) {
@@ -194,15 +216,26 @@ export function registerPluginApi({ app, db, dataDir, documentOr404, serializeDo
     } else {
       const active = [...sessions.values()].filter(item => item.visible);
       if (active.length > 1) {
+        const titles = new Map();
+        for (const { documentId } of active) {
+          if (!titles.has(documentId)) titles.set(documentId, (await readingDocument(documentId)).title);
+        }
+        prune();
         return res.status(409).json({
           error: '存在多个活动阅读窗口，请指定 sessionId 后重试。',
-          sessions: active.map(item => ({ ...summary(item), title: documentOr404(item.documentId).title })),
+          sessions: active.filter(item => sessions.get(item.sessionId) === item)
+            .map(item => ({ ...summary(item), title: titles.get(item.documentId) })),
         });
       }
       session = active[0];
       if (!session) throw new HttpError(404, '没有活动阅读会话，请在 XiReader 打开文献后重试。');
     }
-    const doc = documentOr404(session.documentId);
+    const doc = await readingDocument(session.documentId);
+    prune();
+    if (sessions.get(session.sessionId) !== session) throw new HttpError(409, '阅读会话已改变或撤销，请重新获取。');
+    if (!Object.hasOwn(req.query, 'sessionId') && [...sessions.values()].filter(item => item.visible).length !== 1) {
+      throw new HttpError(409, '活动阅读窗口已改变，请重新获取。');
+    }
     if (session.evidence) {
       if (session.evidence.pdfSha256 !== doc.sha256) throw new HttpError(409, '来源 PDF 的身份已改变，已停止共享。');
       verifyEvidenceDocument(doc);
@@ -243,5 +276,5 @@ export function registerPluginApi({ app, db, dataDir, documentOr404, serializeDo
     requests.set(requestId, { fingerprint, createdAt: Date.now() });
     res.json({ document, appended: true, requestId });
   });
-  return { close() { sessions.clear(); requests.clear(); } };
+  return { close() { publishing.clear(); sessions.clear(); requests.clear(); } };
 }

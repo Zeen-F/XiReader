@@ -1,4 +1,4 @@
-import {codexMessageSources} from '../shared/codex-message-source.mjs';
+import Notebook from './Notebook.jsx';
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Check, LoaderCircle, Save, AlertCircle } from 'lucide-react';
 import { mergeNotes, MAX_NOTE_LENGTH } from '../shared/notes.mjs';
@@ -15,7 +15,7 @@ async function requestDocument(id, libraryId, body) {
 }
 const vaultVersionConflictCodes = new Set(['NOTES_VERSION_CONFLICT', 'VAULT_FILE_CONFLICT']);
 
-const Notes = forwardRef(function Notes({ document, libraryId, onSaved, onError, onDirtyChange, storageMode = 'library', onOpenCodexSource }, ref) {
+const Notes = forwardRef(function Notes({ document, libraryId, onSaved, onError, onDirtyChange, storageMode = 'library', onOpenCodexSource, page, onJump }, ref) {
   const [drafts] = useState(() => createNoteDraftStore({ libraryId, owner: draftSession }));
   const boundDocument = useRef(document.id), boundLibrary = useRef(libraryId);
   const scope = useRef(null); scope.current = { libraryId, documentId: document.id };
@@ -26,6 +26,7 @@ const Notes = forwardRef(function Notes({ document, libraryId, onSaved, onError,
   const draft = useRef(initialDraft);
   const [text, setText] = useState(draft.current?.text ?? noteText(document));
   const [status, setStatus] = useState(draft.current ? 'pending' : 'saved');
+  const [mode, setMode] = useState(draft.current ? 'edit' : null);
   const [conflict, setConflict] = useState(false), [recovering, setRecovering] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [storageError, setStorageError] = useState(drafts.storageError), [preserved, setPreserved] = useState(() => drafts.preserved(document.id));
@@ -113,9 +114,14 @@ const Notes = forwardRef(function Notes({ document, libraryId, onSaved, onError,
   useImperativeHandle(ref, () => ({ flush: () => saveRef.current(), isDirty: () => dirty(), appendFromCodex: async(block,source)=>{
     await saveRef.current();requireScope();if(dirty())throw new Error('笔记草稿尚未保存，未追加回答。');
     const next=await requestDocument(boundDocument.current,boundLibrary.current);requireScope();if(dirty())throw new Error('读取期间笔记有新草稿，请先保存后重试。');
-    acceptExternal(next);if(latest.current.includes(source))return;
+    acceptExternal(next);
+    if (latest.current.includes(source)) {
+      if (!latest.current.includes(block)) throw new Error('这条回答已经存过，请在笔记中查看已有摘录。');
+      setMode('read');
+      return;
+    }
     const combined=[latest.current,block].filter(Boolean).join('\n\n');if(combined.length>MAX_NOTE_LENGTH)throw new Error('笔记达到容量上限，未追加回答。');
-    change(combined);await saveRef.current();if(dirty())throw new Error('回答仍在笔记草稿中，请核对保存结果。');
+    change(combined);setMode('read');await saveRef.current();if(dirty())throw new Error('回答仍在笔记草稿中，请核对保存结果。');
   } }));
   useEffect(() => { acceptExternal(document); }, [document.notesRevision]);
   useEffect(() => { if (conflicted.current) preserveVaultConflict(); }, [storageMode]);
@@ -179,18 +185,34 @@ const Notes = forwardRef(function Notes({ document, libraryId, onSaved, onError,
     } catch (error) { onError(`草稿仍在编辑区：${error.message}`); }
     finally { recoveringRef.current = false; setRecovering(false); }
   };
+  const readReference = async source => {
+    requireScope();
+    if (source.libraryId !== libraryId || source.documentId !== document.id)
+      throw new Error('这条对话不属于当前文献或资料库。');
+    const { session } = await api(`/documents/${document.id}/codex/sessions/${source.sessionId}?libraryId=${libraryId}`);
+    requireScope();
+    const snapshot = session?.turns.find(turn => turn.requestId === source.requestId)?.snapshot;
+    if (session?.id !== source.sessionId || !snapshot || snapshot.documentId !== document.id ||
+        snapshot.libraryId !== libraryId || !snapshot.pdfSha256 || snapshot.pdfSha256 !== currentDocument.current.pdfSha256)
+      throw new Error('原对话或 PDF 已有变化，请重新核对来源。');
+    if (!snapshot.included) return { hint: '本轮没有附带文献内容。' };
+    const item = snapshot.mode === 'annotation' ? snapshot.annotation : snapshot.selection ?? snapshot.annotation;
+    if (item?.kind === 'text' && item.quote) return { page: item.page, quote: item.quote };
+    if (item?.kind === 'region') return { hint: '本轮选中的是区域，没有文字引文。' };
+    return { hint: '本轮没有单独选文，可在原对话中查看发送时的参考。' };
+  };
   const visibleHistory = historical.filter((entry, index, entries) => entry.key !== (scopeReady() ? drafts.key(boundDocument.current) : null)
     && entry.key !== draft.current?.key && entry.text !== text && !preserved.some(archive => archive.text === entry.text)
     && entries.findIndex(other => other.text === entry.text) === index);
   return <div className="notes-body">
-    <h2>笔记</h2><p className="notes-intro">{storageMode === 'vault' ? '支持 Markdown，自动保存到 Obsidian 仓库。' : '支持 Markdown，自动保存到本机。'}</p>
-    {storageMode === 'vault' && <p className="vault-note-rule">正文可在两边编辑，批注由 XiReader 管理。</p>}
     {!scopeReady() && <p role="alert" className="inline-error">正在核对文献库身份，确认前不会读取或保存笔记草稿。</p>}
     {draft.current && <div className="draft-hint">已恢复本机草稿。</div>}
     {conflict && <div className="notes-conflict" role="alert"><p>已保存的笔记有新版本。你的草稿仍在这里，自动保存已暂停。</p><button className="text-button" disabled={recovering} onClick={loadSaved}>{recovering ? '正在保留草稿…' : '保留草稿并载入已保存笔记'}</button></div>}
-    <label className="notes-field"><textarea aria-label="笔记" maxLength={MAX_NOTE_LENGTH} spellCheck="false" value={text} disabled={recovering || !scopeReady()} onChange={event => change(event.target.value)} placeholder="记录你的想法…"/><span className="word-count">{text.length} 字符</span></label>
+    <Notebook text={text} mode={mode} onMode={setMode} onChange={change} disabled={recovering || !scopeReady()}
+      page={page} pageCount={document.pageCount} onJump={onJump} onOpen={onOpenCodexSource} onError={onError}
+      readReference={readReference} pdfHash={document.pdfSha256} />
     <div className={`save-row ${status === 'error' ? 'save-error' : ''}`}><span role="status">{status === 'saved' ? <Check size={14}/> : status === 'saving' ? <LoaderCircle size={14} className="spin"/> : status === 'error' ? <AlertCircle size={14}/> : <span className="status-dot"/>}{({ saved: storageMode === 'vault' ? '已保存到 Obsidian 仓库' : '已保存到本机', saving: '正在保存…', pending: '等待保存…', error: conflict ? '版本冲突，草稿已保留' : '保存失败，草稿已保留' })[status]}</span><button className="text-button" disabled={conflict || recovering || !scopeReady()} onClick={() => save().catch(error => onError(error.message))}><Save size={14}/> 保存</button></div>
-    {codexMessageSources(text).map(source=><button className="text-button" key={source.url} onClick={()=>onOpenCodexSource?.(source)}>查看 Codex 原消息</button>)}
+    {storageMode === 'vault' && <p className="vault-note-rule">正文可在两边编辑，批注由 XiReader 管理。</p>}
     {saveError && !conflict && <p className="inline-error notes-save-failure" role="alert">{saveError}</p>}
     {storageError && <p role="alert" className="inline-error">浏览器草稿存储不可用或已满，内容仍在编辑区。请点击保存并确认成功后再关闭页面。</p>}
     {preserved.length > 0 && <details className="preserved-drafts"><summary>查看保留的草稿（{preserved.length}）</summary>{preserved.map((entry, index) => <label key={entry.key}>草稿 {index + 1}<textarea aria-label={`保留的笔记草稿 ${index + 1}`} readOnly value={entry.text}/></label>)}</details>}

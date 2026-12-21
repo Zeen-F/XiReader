@@ -142,3 +142,20 @@ test('online retries retained failures and malformed positions are rejected befo
   offline = false; listeners.get('online')(); await queue.flush(); assert.equal(queue.isPending(), false);
   for (const page of [0, -1, 1.5, '2', NaN]) assert.throws(() => queue.enqueue('a', page), /Invalid/);
 });
+
+test('a timed-out page releases the next sequence and never retries the obsolete page', async () => {
+  const first = deferred(), calls = [];
+  const queue = make({ save: async (_id, page, options) => {
+    calls.push({page, ...options});
+    if (page === 2) { await first.promise; throw new DOMException('timed out', 'TimeoutError'); }
+    return {};
+  }});
+  queue.restore(document());
+  queue.enqueue('a', 2); await tick();
+  queue.enqueue('a', 3); queue.enqueue('a', 4);
+  const saved = queue.flush();
+  first.resolve(); await saved;
+  assert.deepEqual(calls.map(c => c.page), [2, 4]);
+  assert.ok(calls[1].positionSequence > calls[0].positionSequence);
+  assert.equal(queue.isPending(), false);
+});

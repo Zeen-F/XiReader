@@ -7,6 +7,17 @@ import { readingTurnInput } from './codex-input.mjs';
 
 const ACTIVE = new Set(['preparing','sending','running','stopping','approval']);
 const MAX_ANSWER = 100_000;
+function useFinalMessages(turn, messages) {
+  let remaining=MAX_ANSWER;
+  if(messages.length>100)turn.answerTruncated=true;
+  turn.items=messages.slice(0,100).map(i=>{
+    const full=typeof i.text==='string'?i.text:'';
+    if(full.length>remaining)turn.answerTruncated=true;
+    const text=full.slice(0,remaining);
+    remaining-=text.length;
+    return {id:i.id,text,...(i.phase?{phase:i.phase}:{})};
+  });
+}
 export class CodexReadingSession extends EventEmitter {
   constructor({ rpc, cwd, state, save, readPages }) {
     super(); this.readPages=readPages;this.toolWork=new Map(); this.rpc=rpc; this.cwd=cwd; this.save=save; this.state=structuredClone(state); this.bound=false; this.binding=null;
@@ -103,16 +114,21 @@ export class CodexReadingSession extends EventEmitter {
         if(!item){if(turn.items.length>=100)throw new Error('回答条目过多。');item={id:p.itemId,text:''};turn.items.push(item);}
         const total=turn.items.reduce((n,i)=>n+i.text.length,0);
         item.text+=p.delta.slice(0,Math.max(0,MAX_ANSWER-total));
-        if(total+p.delta.length>MAX_ANSWER){turn.error='回答达到本机容量上限，已请求停止。';void this.stop().catch(()=>{});}
+        if(total+p.delta.length>MAX_ANSWER){turn.answerTruncated=true;turn.error='回答达到本机容量上限，已请求停止。';void this.stop().catch(()=>{});}
       }else if(method==='item/completed'&&p.item?.type==='agentMessage'){
         delete turn.retrying;
         const text=typeof p.item.text==='string'?p.item.text:'';
         let item=turn.items.find(i=>i.id===p.item.id);
         if(!item){if(turn.items.length>=100)throw new Error('回答条目过多。');item={id:p.item.id,text:''};turn.items.push(item);}
-        const other=turn.items.filter(i=>i!==item).reduce((n,i)=>n+i.text.length,0);item.text=text.slice(0,Math.max(0,MAX_ANSWER-other));
+        if(p.item.phase)item.phase=p.item.phase;
+        const other=turn.items.filter(i=>i!==item).reduce((n,i)=>n+i.text.length,0);
+        if(text.length+other>MAX_ANSWER)turn.answerTruncated=true;
+        item.text=text.slice(0,Math.max(0,MAX_ANSWER-other));
       }else if(method==='turn/completed'){
         clearTimeout(this.stopTimers.get(turn.requestId));this.stopTimers.delete(turn.requestId);
         turn.status=['completed','interrupted','failed'].includes(p.turn.status)?p.turn.status:'uncertain';turn.approvals=[];delete turn.retrying;
+        const messages=p.turn.items?.filter(i=>i.type==='agentMessage');
+        if(turn.status==='completed' && messages?.length)useFinalMessages(turn,messages);
         if(p.turn.error){
           const detail=typeof p.turn.error?.message==='string'&&p.turn.error.message.trim()?p.turn.error.message.trim().slice(0,300):'';
           turn.error=detail?`Codex 未完成这一轮：${detail}`:'Codex 未完成这一轮；输入和已收到内容保留。';
@@ -205,10 +221,9 @@ export class CodexReadingSession extends EventEmitter {
       // No position-based inference: an unacknowledged send must remain uncertain.
       const remote=turn.turnId&&result.thread.turns?.find(t=>t.id===turn.turnId);
       if(!remote)continue;
-      let remaining=MAX_ANSWER;
-      turn.items=(remote.items||[]).filter(i=>i.type==='agentMessage').slice(0,100).map(i=>{const text=(typeof i.text==='string'?i.text:'').slice(0,remaining);remaining-=text.length;return{id:i.id,text};});
+      useFinalMessages(turn,(remote.items||[]).filter(i=>i.type==='agentMessage'));
       if(remote.status==='inProgress'){turn.status='running';turn.started=true;}
-      if(['completed','interrupted','failed'].includes(remote.status)){turn.status=remote.status;turn.approvals=[];delete turn.error;}
+      if(['completed','interrupted','failed'].includes(remote.status)){turn.status=remote.status;turn.approvals=[];if(remote.error)turn.error='原轮次未正常完成。';else delete turn.error;}
     }
     this.persist();return this.view();
   }

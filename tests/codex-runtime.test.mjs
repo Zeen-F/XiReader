@@ -23,3 +23,17 @@ test('untrusted reading context splits only at UTF-8 boundaries and is not a sys
  const snapshot={included:true,text:'科研🧪'.repeat(1500)},p=readingTurnInput('Question',snapshot,'synthetic');const chunks=Object.values(p.additionalContext);
  assert.ok(chunks.length>1&&chunks.length<=8);assert.ok(chunks.every(c=>c.kind==='untrusted'&&Buffer.byteLength(c.value)<=2800));assert.equal(chunks.map(c=>c.value).join(''),JSON.stringify(snapshot));assert.equal(p.input[0].text,'Question');assert.throws(()=>readingTurnInput('q',{included:true,text:'x'.repeat(25000)},'synthetic'),/22400/);
 });
+test('empty discovery reuses only the isolated process and still checks each real thread',async t=>{
+ const f=await fixture(t), make=f.makeRpc;
+ f.makeRpc=options=>{
+  const rpc=make(options);
+  rpc.request=async(method,p)=>method==='thread/start'?{thread:{id:'probe'}}:
+    {data:p.threadId==='probe'?[]:[{name:'late',runtimeStatus:'connected'}]};
+  return rpc;
+ };
+ const rpc=await createReadingRuntime(f);
+ assert.equal(f.launched.length,1);
+ assert.equal(rpc.listenerCount('request'),0);
+ await assert.rejects(rpc.verifyReadingThread('owned'),/未发送问题/);
+ await rpc.close();
+});

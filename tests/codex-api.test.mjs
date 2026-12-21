@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { randomUUID } from 'node:crypto';
-import { mkdtemp,mkdir,readFile,writeFile,rm } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtemp,mkdir,readFile,writeFile,rm,rename,readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {createApp} from '../server/app.mjs';
-const sample=await readFile(new URL('../public/examples/reading-demo.pdf',import.meta.url));
 import {mockCodex} from './fixtures/codex-rpc.mjs';
+import { originalAnswer, exchangeDigest } from '../server/answer-export.mjs';
+import { completedAnswer } from '../shared/answer-export.mjs';
+const sample=await readFile(new URL('../public/examples/reading-demo.pdf',import.meta.url));
 async function fixture(t,vault=false){
  const root=await mkdtemp(path.join(tmpdir(),'paperdesk-codex-')),dataDir=path.join(root,'data'),vaultDir=vault?path.join(root,'vault'):undefined,mock=mockCodex();
  let runtime,server,libraryId;let starts=0;let selectedRpc=mock.rpc;
@@ -86,4 +88,127 @@ test('connection check sends no model prompt, and selected model/effort reach th
  const body=await f.send(d,s);await f.json(`${route}/turns`,'POST',{...body,modelSelection:{model:'fake',effort:'ultra'}},400);assert.equal(f.mock.calls.some(c=>c.method==='turn/start'),false);
  const selection={model:'synthetic-model',effort:'low'};const sent=await f.json(`${route}/turns`,'POST',{...body,modelSelection:selection});const call=f.mock.calls.find(c=>c.method==='turn/start');assert.equal(call.params.model,selection.model);assert.equal(call.params.effort,'low');assert.deepEqual(sent.session.turns[0].modelSelection,selection);
  f.mock.finish(sent.session.threadId);await f.json(`${route}/turns`,'POST',{...body,modelSelection:{...selection,effort:'medium'}},409);
+});
+
+test('a warm Codex turn skips capability discovery, explicit checks refresh and disconnect invalidates the cache',async t=>{
+ const f=await fixture(t),d=await f.upload(),s=await f.create(d);
+ const rpc=f.mock.rpc,request=rpc.request.bind(rpc);
+ rpc.request=async(method,params)=>{
+  if(['account/read','model/list'].includes(method))await new Promise(resolve=>setTimeout(resolve,60));
+  return request(method,params);
+ };
+ const check=()=>f.json('/codex/connection','POST',{});
+ const start=performance.now();
+ assert.equal((await check()).state,'ready');
+ const latency=performance.now()-start;
+ const body={...await f.send(d,s),modelSelection:{model:'synthetic-model',effort:'low'}};
+ const at=performance.now();
+ const result=await f.json(f.base(d)+'/sessions/'+s.id+'/turns','POST',body);
+ t.diagnostic('synthetic check '+latency.toFixed(1)+' ms, warm handoff '+(performance.now()-at).toFixed(1)+' ms');
+ f.mock.finish(result.session.threadId);
+ const calls=method=>f.mock.calls.filter(c=>c.method===method).length;
+ assert.equal(calls('model/list'),1);
+ assert.equal(calls('account/read'),1);
+ await Promise.all([check(),check()]);
+ assert.equal(calls('model/list'),2);
+ rpc.emit('notification',{method:'account/updated'});
+ assert.equal((await f.json('/codex/connection')).state,'disconnected');
+ await check();
+ assert.equal(calls('account/read'),3);
+ rpc.emit('disconnect');
+ assert.equal((await f.json('/codex/connection')).state,'error');
+ assert.equal(calls('turn/start'),1);
+});
+
+
+test('an intent without a manifest waits across restart and requires the originally approved content',async t=>{
+ const f=await fixture(t,true),doc=await f.upload(),session=await f.create(doc);
+ const body=await f.send(doc,session);
+ const run=await f.json(`${f.base(doc)}/sessions/${session.id}/turns`,'POST',body);
+ f.mock.finish(run.session.threadId,'Saved with consent');
+ const ref={documentId:doc.id,sessionId:session.id,turnRequestId:body.requestId,itemId:'a'};
+ const endpoint='/integrations/knowledge/answer';
+ const preview=()=>f.json(endpoint+'/preview','POST',ref);
+ const {previewHash}=await preview();
+ const payload={...ref,previewHash,comment:'Original comment'};
+ const saved=await f.json(endpoint,'POST',payload,201);
+ const folder=path.join(f.vaultDir,saved.relativePath),file=path.join(folder,'manifest.json');
+ const original=await readFile(file);
+ await f.stop();
+ // Simulate interrupted sync after the durable intent but before publication.
+ await rename(file,path.join(f.root,'delayed.json'));
+ await f.start();
+ assert.equal((await preview()).saved,false);
+ await f.json(endpoint,'POST',{...payload,comment:'Changed'},409);
+ assert.deepEqual(await readdir(folder),['.request.json']);
+ const retried=await f.json(endpoint,'POST',payload,201);
+ assert.equal(retried.id,saved.id);
+ assert.deepEqual(await readFile(file),original);
+ assert.equal((await preview()).saved,true);
+ assert.equal(f.mock.calls.filter(c=>c.method==='turn/start').length,1);
+});
+
+test('only the complete immutable answer travels, retries after restart deduplicate by original turn',async t=>{
+ const f=await fixture(t,true),d=await f.upload(),s=await f.create(d);
+ const endpoint='/integrations/knowledge/answer',route=f.base(d)+'/sessions/'+s.id;
+ const answer='相同的原始回答，'.repeat(3600);
+ const ids=new Set();
+ for(const mode of ['none','text','region','page']){
+   const capture={...f.capture(d),includeContext:mode!=='none'};
+   if(mode==='text'||mode==='region')capture.selection={documentId:d.id,page:1,kind:mode,quote:'Reading with intention'};
+   const context=await f.json(f.base(d)+'/context','POST',{libraryId:f.libraryId,capture});
+   const turnRequestId=randomUUID(),params={libraryId:f.libraryId,requestId:turnRequestId,question:'private question',previewId:context.previewId,capture};
+   const run=await f.json(route+'/turns','POST',params);
+   const ref={documentId:d.id,sessionId:s.id,turnRequestId,itemId:'a'};
+   await f.json(endpoint+'/preview','POST',ref,409);
+   f.mock.finish(run.session.threadId,answer);
+   const preview=await f.json(endpoint+'/preview','POST',ref);
+   assert.equal(preview.answer,answer);assert.equal(preview.saved,false);
+   const request={...ref,comment:'独立附言',previewHash:preview.previewHash};
+   await f.json(endpoint,'POST',{...request,answer:'forged'},400);
+   await f.json(endpoint,'POST',{...request,itemId:'other'},409);
+   await f.json(endpoint,'POST',{...request,previewHash:'outdated'},409);
+   const saved=await f.json(endpoint,'POST',request,201);
+   assert.equal(ids.has(saved.id),false);ids.add(saved.id);
+   const file=path.join(f.vaultDir,saved.relativePath,'manifest.json');
+   const raw=await readFile(file,'utf8');
+   for(const secret of [s.id,turnRequestId,run.session.threadId,f.libraryId,'private question','rects','annotationId'])assert.ok(!raw.includes(secret),secret);
+   const {sha256,...packet}=JSON.parse(raw);
+   assert.equal(packet.schema,'xireader-answer/v1');
+   assert.equal(sha256,exchangeDigest(packet));assert.equal(packet.answer,answer);
+   assert.equal(packet.comment,'独立附言');assert.equal(packet.source,undefined);
+   if(mode==='none')assert.equal(packet.evidence,null);
+   if(mode==='text')assert.equal(packet.evidence.selection.quote,'Reading with intention');
+   if(mode==='region')assert.deepEqual(packet.evidence.selection,{kind:'region',page:1,imageSent:false});
+   if(mode==='page')assert.equal(packet.evidence.selection,null);
+   if(mode==='page'){await f.stop();await f.start();}
+   const retry=await f.json(endpoint,'POST',request);
+   assert.equal(retry.duplicate,true);assert.equal(retry.id,saved.id);
+   const reopened=await f.json(endpoint+'/preview','POST',ref);
+   assert.equal(reopened.saved,true);assert.equal(reopened.comment,request.comment);
+   await f.json(endpoint,'POST',{...request,comment:'changed'},409);
+   assert.equal(await readFile(file,'utf8'),raw);
+ }
+ assert.equal(ids.size,4);
+});
+
+test('frozen annotations and successful supplemental reads only, no incomplete or commentary messages',()=>{
+ const doc={id:randomUUID(),sha256:'a'.repeat(64)};
+ const binding={documentId:doc.id,pdfSha256:doc.sha256,libraryId:randomUUID()};
+ const item={id:'answer',text:'原回答'};
+ const annotation={kind:'highlight',page:2,quote:'quote',comment:'frozen',truncated:true,id:randomUUID()};
+ const page={page:4,text:'read',truncated:false,textAvailable:true};
+ const turn={requestId:randomUUID(),engine:'antigravity-cli',createdAt:new Date().toISOString(),items:[item],status:'completed',
+  snapshot:{...binding,included:true,title:'title',page:2,annotation,pages:[],limitations:[]},
+  toolReads:[{status:'denied'},{status:'completed',output:{...binding,pages:[page],limitations:['limited']}}]};
+ turn.snapshot.digest=createHash('sha256').update(JSON.stringify(turn.snapshot)).digest('hex');
+ const session={id:randomUUID(),binding,turns:[turn]};
+ const result=originalAnswer(doc,session,turn.requestId,item.id,Error);
+ annotation.comment='new';page.text='new';
+ assert.throws(()=>originalAnswer(doc,session,turn.requestId,item.id,Error));
+ assert.equal(result.evidence.annotation.comment,'frozen');assert.equal(result.evidence.annotation.id,undefined);
+ assert.equal(result.evidence.supplements.length,1);assert.equal(result.evidence.supplements[0].pages[0].text,'read');
+ for(const status of ['failed','running','interrupted','uncertain','stopping'])assert.equal(completedAnswer({...turn,status}),null);
+ for(const last of [{...item,text:' '},{...item,phase:'commentary'}])assert.equal(completedAnswer({...turn,items:[item,last]}),null);
+ assert.equal(completedAnswer({...turn,answerTruncated:true}),null);
 });

@@ -506,3 +506,152 @@ test('page bookmarks on legacy managed and original sources survive body, annota
   const bookmark=all.get(original.id),note=await readFile(h.notePath(original.id),'utf8'),changed=note.replace(`· ${bookmark.title}`,`· Obsidian外部手改书签`);assert.notEqual(changed,note);await writeFile(h.notePath(original.id),changed);
   response=await h.request(`/documents/${original.id}/bookmarks/${bookmark.id}`,'PATCH',{title:'Paperdesk本机草稿',expectedUpdatedAt:bookmark.updatedAt});assert.equal(response.status,409);const failure=await response.json();assert.equal(failure.code,undefined);assert.equal(failure.conflictPreserved,undefined);assert.equal(await readFile(h.notePath(original.id),'utf8'),changed);
 });
+
+test('scoped reading, AI and positions leave unrelated notes untouched until an explicit full operation', async t => {
+  const h = await harness(t);
+  const a = await h.upload(), b = await h.upload('other.pdf', Buffer.concat([sample, Buffer.from('\n% other')]));
+  const note = h.notePath(a.id), other = h.notePath(b.id);
+  const pdf = path.join(h.vaultDir, h.defaultPdfPath);
+  const opened = [];
+  let failure;
+  const open = fs.openSync;
+  const mock = t.mock.method(fs, 'openSync', (file, ...args) => {
+    if (String(file).startsWith(h.vaultDir + path.sep)) opened.push(file);
+    if (file === failure) throw Object.assign(new Error('simulated read error'), {code:'EIO',syscall:'open'});
+    return open(file, ...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  const json = async (url, method, body, status = 200) => {
+    const response = await h.request(url, method, body);
+    assert.equal(response.status, status, await response.clone().text());
+    return response.json();
+  };
+  const { libraryId } = await json('/plugin/status');
+  await json('/codex/connection');
+  await json('/codex/engines');
+  await json('/integrations/knowledge/status');
+  await json('/health');
+  assert.deepEqual(opened, [], 'identity, CLI and liveness have no vault I/O');
+  const endpoint = '/documents/' + a.id;
+  const session = '/reader-sessions/' + randomUUID();
+  const body = { documentId:a.id, expectedLibraryId:libraryId, page:1, visible:true, notesDirty:false, selection:null };
+  await json(session, 'POST', body);
+  assert.equal(opened.filter(file => file === note).length, 1);
+  assert.equal(opened.filter(file => file === pdf).length, 1);
+  assert.equal(opened.filter(file => file === other).length, 0);
+  assert.ok(opened.some(file => file.endsWith('Library.md')));
+
+  // A second open window on A must not scan B for a title or expose a selection.
+  const second = '/reader-sessions/' + randomUUID();
+  await json(second, 'POST', { ...body, page:2 });
+  opened.length = 0;
+  const choices = await json('/reader-context', 'GET', undefined, 409);
+  assert.equal(choices.sessions.length, 2);
+  assert.ok(choices.sessions.every(item => !Object.hasOwn(item, 'selection')));
+  assert.equal(opened.filter(file => file === note).length, 1);
+  await json(second, 'DELETE');
+  await json('/reader-context');
+  for (const suffix of ['', '/bookmarks', '/pages/1', '/codex/sessions?libraryId=' + libraryId]) await json(endpoint + suffix);
+  assert.equal(opened.includes(other), false);
+  assert.equal(opened.includes(path.join(h.vaultDir, 'other.pdf')), false);
+
+  fs.renameSync(other, other + '.moved');
+  const initial = await readFile(note, 'utf8');
+  const marker = '\n\n<!-- paperdesk-generated:start:v1 -->';
+  const external = initial.replace(marker, 'external A' + marker);
+  assert.notEqual(initial, external);
+  await writeFile(note, external);
+  const latest = await json(session, 'POST', { ...body, notesDirty:true });
+  assert.match(latest.document.notesZh, /external A/);
+  assert.notEqual(latest.document.notesRevision, a.notesRevision);
+  const position = { expectedLibraryId:libraryId, positionWriterId:randomUUID(), positionSequence:2, lastPage:2 };
+  const saved = await json(endpoint, 'PATCH', position);
+  assert.equal(saved.document.lastPage, 2);
+  assert.equal(saved.document.notesZh, latest.document.notesZh);
+  assert.equal((await json(endpoint,'PATCH',position)).positionReplayed, true);
+  const stale = await json(endpoint,'PATCH',{...position,positionSequence:1,lastPage:1});
+  assert.equal(stale.positionStale, true);
+  assert.equal(stale.document.lastPage, 2);
+  assert.match(await readFile(note,'utf8'), /external A/);
+  await json(endpoint, 'PATCH', {...position,positionSequence:3,lastPage:1,expectedLibraryId:'a'.repeat(64)}, 409);
+  for (const route of ['/documents/'+b.id, '/documents', '/search?q=external']) {
+    const result = await json(route,'GET',undefined,409);
+    assert.match(result.error, /移动或丢失/);
+  }
+  await json('/storage/refresh','POST',{},409);
+  fs.renameSync(other + '.moved', other);
+  await json('/storage/refresh','POST',{});
+  assert.equal((await json('/documents/'+b.id)).document.id,b.id);
+
+  for (const file of [note,pdf]) {
+    failure = file;
+    const rejected = await json(session,'POST',body,409);
+    assert.doesNotMatch(rejected.error, /移动或丢失|没有找到这篇文献/);
+    const cache = new DatabaseSync(path.join(h.dataDir,'paperdesk.sqlite'), {readOnly:true});
+    try {
+      assert.equal(cache.prepare('SELECT notes_zh FROM documents WHERE id=?').get(a.id)?.notes_zh, latest.document.notesZh);
+      assert.equal(cache.prepare('SELECT COUNT(*) AS n FROM pages WHERE document_id=?').get(a.id).n, a.pageCount);
+    } finally { cache.close(); }
+    failure = undefined;
+    const recovered = await json(session,'POST',body);
+    assert.equal(recovered.document.lastPage, 2);
+    assert.equal(recovered.document.notesZh, latest.document.notesZh);
+  }
+  await h.stop(); await h.start();
+  assert.equal((await json(endpoint)).document.lastPage, 2);
+});
+
+test('new selection and shared reads verify the source, revocation stays available during a vault fault', async t => {
+  const h = await harness(t), doc = await h.upload();
+  const pdf = path.join(h.vaultDir, h.defaultPdfPath);
+  const {libraryId} = await (await h.request('/plugin/status')).json();
+  const endpoint = '/reader-sessions/' + randomUUID();
+  const body = {
+    documentId:doc.id, page:1, visible:true, notesDirty:false, expectedLibraryId:libraryId,
+    expectedPdfSha256:doc.pdfSha256, selectionId:randomUUID(),
+    selection:{kind:'text',text:'original',rects:[{x:.1,y:.2,width:.4,height:.05}]},
+  };
+  const publish = () => h.request(endpoint, 'POST', body);
+  assert.equal((await publish()).status, 200);
+  assert.equal((await h.request('/reader-context')).status, 200);
+  await writeFile(pdf, Buffer.concat([sample,Buffer.from('\n% replaced')]));
+  assert.equal((await h.request('/reader-context')).status, 409);
+  assert.equal((await h.request(endpoint,'POST',{...body,selection:null,selectionId:undefined})).status, 409);
+  await writeFile(pdf, sample);
+  assert.equal((await h.request('/reader-context')).status, 404, 'a failed unshare heartbeat cannot resurrect a quote');
+  assert.equal((await publish()).status, 200);
+  await writeFile(pdf, Buffer.concat([sample,Buffer.from('\n% replaced again')]));
+  assert.equal((await h.request(endpoint,'POST',{...body,selectionId:randomUUID()})).status, 409);
+  await writeFile(pdf, sample);
+  assert.equal((await publish()).status, 200);
+  const library = path.join(h.vaultDir,'Paperdesk','Library.md');
+  fs.renameSync(library, library+'.missing');
+  assert.equal((await h.request(endpoint, 'DELETE')).status, 200);
+  assert.equal((await h.request('/reader-context')).status, 404);
+  assert.equal((await publish()).status, 409);
+  fs.renameSync(library+'.missing', library);
+  await writeFile(pdf, sample);
+  assert.equal((await h.request('/reader-context')).status, 404);
+  assert.equal((await publish()).status, 200);
+});
+
+test('full-refresh fallback can be selected per route without disabling revocation', async t => {
+  const previous = process.env.XIREADER_FULL_REFRESH;
+  process.env.XIREADER_FULL_REFRESH = 'ai,position';
+  let h;
+  try { h = await harness(t); }
+  finally {
+    if (previous === undefined) delete process.env.XIREADER_FULL_REFRESH;
+    else process.env.XIREADER_FULL_REFRESH = previous;
+  }
+  const a = await h.upload(), b = await h.upload('other.pdf', Buffer.concat([sample,Buffer.from('\n% other')]));
+  fs.renameSync(h.notePath(b.id), h.notePath(b.id)+'.moved');
+  assert.equal((await h.request('/documents/'+a.id)).status,200);
+  assert.equal((await h.request('/codex/connection')).status,409);
+  assert.equal((await h.request('/documents/'+a.id,'PATCH',{
+    positionWriterId:randomUUID(),positionSequence:1,lastPage:2,
+  })).status,409);
+  assert.equal((await h.request('/plugin/status')).status,200);
+  assert.equal((await h.request('/reader-sessions/'+randomUUID(),'DELETE')).status,200);
+});

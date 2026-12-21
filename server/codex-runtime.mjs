@@ -37,7 +37,8 @@ export async function createReadingRuntime({cwd,command=codexCommand(),env=proce
  if(!stat.isDirectory()||stat.isSymbolicLink())throw new Error('Codex 阅读工作目录必须是独立普通目录。');
  if(path.isAbsolute(command))env={...env,PATH:[path.dirname(command),env.PATH||''].filter(Boolean).join(path.delimiter)};
  let rpc=makeRpc({command,cwd,env,args:args(READING_CLI_OVERRIDES)});
- const reject=message=>rpc.rejectRequest(message.id,'Capability discovery does not authorize any action.');rpc.on('request',reject);
+ const discovery=rpc;
+ const reject=message=>discovery.rejectRequest(message.id,'Capability discovery does not authorize any action.');rpc.on('request',reject);
  try{
   await rpc.start();
   const probe=await rpc.request('thread/start',{...readingThreadParams(cwd),ephemeral:true});
@@ -45,10 +46,18 @@ export async function createReadingRuntime({cwd,command=codexCommand(),env=proce
   const servers=await inventory(rpc,probe.thread.id);
   const names=[...new Set(servers.map(s=>s.name))];
   if(names.some(name=>typeof name!=='string'||!/^[A-Za-z0-9_-]+$/.test(name)))throw new Error('Codex 存在无法安全隔离的工具名称；未发送问题。');
-  await rpc.close();rpc.off('request',reject);
-  const overrides=[...READING_CLI_OVERRIDES,...names.map(name=>`mcp_servers.${name}.enabled=false`)];
-  rpc=makeRpc({command,cwd,env,args:args(overrides)});
-  await rpc.start();
+  // An empty inventory needs no extra overrides. Keep the already isolated
+  // child, never its ephemeral probe thread or its discovery handler.
+  if(names.length){
+   const overrides=[...READING_CLI_OVERRIDES,...names.map(name=>`mcp_servers.${name}.enabled=false`)];
+   // No user turn is allowed until the probe has exited and the isolated
+   // replacement has initialized. Overlap only those two independent waits.
+   const shutdown=discovery.close().finally(()=>discovery.off('request',reject));
+   try{
+    rpc=makeRpc({command,cwd,env,args:args(overrides)});
+    await Promise.all([shutdown,rpc.start()]);
+   }finally{await shutdown;}
+  }else rpc.off('request',reject);
   // Each owned conversation is checked before its first model turn, including
   // resumed threads. A nonempty catalog fails closed, never requests wider access.
   rpc.verifyReadingThread=async threadId=>{

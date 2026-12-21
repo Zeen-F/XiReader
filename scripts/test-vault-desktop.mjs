@@ -294,6 +294,8 @@ try {
   await page.getByRole('group', { name: '原有资料', exact: true })
     .locator(`[data-document-id="${document.id}"] .document-item`).click();
   await expandPanel('notes-panel');
+  await expect(page.locator('.note-reading .codex-md-heading')).toHaveText('Obsidian 桌面验收');
+  await page.locator('.note-modes').getByRole('button', { name: '编辑' }).click();
   await expect(editor).toHaveValue(notes);
   await record('vault upload saves an external PDF copy inside Obsidian, preserves the external original and deduplicates repeat imports');
 
@@ -334,6 +336,7 @@ try {
   delete env.PAPERDESK_DESKTOP_PORT;
   await launch();
   await expandPanel('notes-panel');
+  await page.locator('.note-modes').getByRole('button', { name: '编辑' }).click();
   await expect(page.getByRole('textbox', { name: '笔记', exact: true })).toHaveValue(finalNotes);
   await expect(page.getByLabel('PDF 第 1 页', { exact: true })).toBeVisible();
   await expect(page.locator('.textLayer span').first()).toBeVisible();

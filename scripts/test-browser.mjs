@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, expect } from '@playwright/test';
+import { notebookWorkflow } from '../tests/notebook.browser.mjs';
 import { createServer as createViteServer } from 'vite';
 import { createApp } from '../server/app.mjs';
 import { bookmarkedPdf, unverifiedContentsPdf, verifiedContentsPdf, writeLargeUploadPdf } from '../tests/fixtures/toc-browser.mjs';
@@ -115,6 +116,8 @@ async function readingWorkflow(context) {
   assert.equal(await page.evaluate(key => sessionStorage.getItem(key), `paperdesk-note-draft-slot-v2:${draftScope}`), 'saved');
   assert.deepEqual(await page.evaluate(prefix => Object.keys(localStorage).filter(key => key.startsWith(prefix)), `paperdesk-note-draft-v2:${draftScope}`), []);
   await page.reload();
+  await expect(page.locator('.note-reading .codex-md-heading')).toHaveText('浏览器验收');
+  await page.locator('.note-modes').getByRole('button', { name: '编辑' }).click();
   await expect(editor).toHaveValue(notes);
   saved = (await (await fetch(`${base}/api/documents/${document.id}`)).json()).document;
   assert.equal(saved.notesZh, notes);
@@ -155,6 +158,8 @@ async function legacyNotesWorkflow(context, sampleDocument) {
   const editor = page.getByRole('textbox', { name: '笔记', exact: true });
   const readDocument = async () => (await (await fetch(endpoint)).json()).document;
   await page.goto(base);
+  const editNotes = () => page.locator('.note-modes').getByRole('button', { name: '编辑' }).click();
+  await editNotes();
   await expect(editor).toBeVisible();
 
   const legacyZh = '## 浏览器验收\n\n旧笔记甲：先核对工作条件。';
@@ -170,6 +175,8 @@ async function legacyNotesWorkflow(context, sampleDocument) {
   });
   await page.reload();
   await expect(page.locator('.notes-body textarea')).toHaveCount(1);
+  await expect(page.locator('.note-reading hr')).toHaveCount(1);
+  await editNotes();
   await expect(editor).toHaveValue(combined);
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.locator('.save-row [role="status"]')).toHaveText('已保存到本机');
@@ -193,6 +200,7 @@ async function legacyNotesWorkflow(context, sampleDocument) {
   assert.equal(raw.notesEn, '');
   assert.ok(noteWrites.some(body => body.notesZh === edited && body.notesEn === ''));
   await page.reload();
+  await editNotes();
   await expect(editor).toHaveValue(edited);
   assert.equal((await editor.inputValue()).split(legacyEn).length - 1, 1, 'Reload must not append the old second field again');
 
@@ -211,6 +219,7 @@ async function legacyNotesWorkflow(context, sampleDocument) {
   }, { key: draftKey, value: draft });
   const legacyBefore = JSON.stringify(draft), writesBeforeRecovery = noteWrites.length;
   await page.reload();
+  await editNotes();
   await expect(editor).toHaveValue(edited);
   await expect(page.locator('.notes-conflict')).toHaveCount(0);
   await page.locator('.legacy-drafts summary').click();
@@ -233,6 +242,7 @@ async function legacyNotesWorkflow(context, sampleDocument) {
   assert.equal(raw.notesEn, '');
   assert.equal(await page.evaluate(key => localStorage.getItem(key), draftKey), legacyBefore);
   await page.reload();
+  await editNotes();
   await expect(editor).toHaveValue(draftValue);
   assert.equal(await page.evaluate(key => localStorage.getItem(key), draftKey), legacyBefore);
   console.log('PASS: legacy fields without writes, read-only unscoped draft review, explicit recovery and original bytes preserved');
@@ -334,6 +344,8 @@ async function tableOfContentsWorkflow(context, sampleDocument) {
   await page.locator('.search-result').filter({ hasText: '笔记' }).click();
   await expect(notesPanel).toBeVisible();
   await expect(navigation).not.toBeVisible();
+  await expect(page.locator('.note-reading')).toContainText('浏览器验收');
+  await page.locator('.note-modes').getByRole('button', { name: '编辑' }).click();
   await expect(page.getByRole('textbox', { name: '笔记', exact: true })).toHaveValue(/浏览器验收/);
   await page.setViewportSize({ width: 1800, height: 1000 });
   await page.getByRole('textbox', { name: '全文搜索', exact: true }).fill('');
@@ -625,6 +637,7 @@ try {
   await selectionRegression(context);
   const sampleDocument = await readingWorkflow(context);
   await legacyNotesWorkflow(context, sampleDocument);
+  await notebookWorkflow({ browser });
   await noteDraftLibraryWorkflow({ context });
   await tableOfContentsWorkflow(context, sampleDocument);
   await largeUploadWorkflow(context);
