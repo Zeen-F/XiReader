@@ -177,7 +177,11 @@ test('pruneRecoveries refuses symlinked recovery directories and ignores missing
 
 test('vault index prunes stale recovery snapshots on initialize and periodically across commits', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'paperdesk-vault-prune-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  let db;
+  t.after(async () => {
+    try { db?.close(); } catch { /* ignore */ }
+    await rm(root, { recursive: true, force: true });
+  });
 
   const vaultDir = path.join(root, 'vault');
   const dataDir = path.join(root, 'cache');
@@ -187,9 +191,8 @@ test('vault index prunes stale recovery snapshots on initialize and periodically
   await app.close();
 
   const sample = await readFile(new URL('../public/examples/reading-demo.pdf', import.meta.url));
-  const db = new DatabaseSync(path.join(dataDir, 'paperdesk.sqlite'));
+  db = new DatabaseSync(path.join(dataDir, 'paperdesk.sqlite'));
   db.exec('PRAGMA foreign_keys=ON;');
-  t.after(() => db.close());
 
   const store = createVaultStore({ vaultDir, recoveryDir: path.join(dataDir, 'recoveries', 'originals') });
   const id = randomUUID();
