@@ -2,12 +2,20 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { storageTheme } from '../shared/library.mjs';
+import { pruneRecoveries, RECOVERY_PRUNE_INTERVAL } from './vault-recoveries.mjs';
 
 const DOCUMENT_FIELDS = ['id', 'sha256', 'title', 'filename', 'page_count', 'byte_size', 'created_at', 'updated_at', 'text_available', 'notes_zh', 'notes_en', 'last_page', 'folder_id'];
 
 /** SQLite is a projection; all successful mutations also commit authoritative files. */
-export function createVaultIndex({ db, store, parsePdf, dataDir, HttpError }) {
+export function createVaultIndex({ db, store, parsePdf, dataDir, HttpError, recoveryRetention, pruneInterval = RECOVERY_PRUNE_INTERVAL }) {
   let insideTransaction = false, pendingRefresh;
+  let writesSincePrune = 0;
+  const recoveryDir = path.join(dataDir, 'recoveries');
+  function maybePruneRecoveries(force = false) {
+    if (!force && ++writesSincePrune < pruneInterval) return;
+    writesSincePrune = 0;
+    try { pruneRecoveries(recoveryDir, recoveryRetention); } catch { /* Best-effort rotation only. */ }
+  }
   const tokens = new Map();
   const pdfSources = new Map();
   let unavailable = new Map();
@@ -237,7 +245,9 @@ export function createVaultIndex({ db, store, parsePdf, dataDir, HttpError }) {
       if (JSON.stringify(nextLibrary) !== JSON.stringify(previousLibrary.state)) {
         writtenLibrary = store.writeLibrary(nextLibrary,previousLibrary.token); libraryToken = writtenLibrary.token;
       }
-      db.exec('COMMIT'); return result;
+      db.exec('COMMIT');
+      if (written.length || writtenLibrary) maybePruneRecoveries();
+      return result;
     } catch (error) {
       db.exec('ROLLBACK');
       const recoveryErrors = [];
@@ -277,6 +287,7 @@ export function createVaultIndex({ db, store, parsePdf, dataDir, HttpError }) {
       }), { flag: 'wx', mode: 0o600 });
       saved = persistImported(id,pdfSource);
       db.exec('COMMIT');
+      maybePruneRecoveries();
       return saved;
     } catch (error) {
       db.exec('ROLLBACK'); tokens.delete(id); pdfSources.delete(id);
@@ -292,6 +303,7 @@ export function createVaultIndex({ db, store, parsePdf, dataDir, HttpError }) {
       const library = readLibrary();
       if (library.token === null) { store.writeLibrary(library.state,null); markEstablished(); }
       await refresh();
+      maybePruneRecoveries(true);
     },
     persistImported, commitImported,
     unavailableDocument: id => unavailable.get(id),
