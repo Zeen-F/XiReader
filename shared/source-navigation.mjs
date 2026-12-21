@@ -2,7 +2,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const SHA256 = /^[0-9a-f]{64}$/i;
 const PARAMETERS = ['document', 'page', 'pdfSha256', 'libraryId', 'capture', 'annotation'];
 
-/** Source links carry identities only. Rectangle coordinates come from the local library. */
+/**
+ * Source links carry identities only. Rectangle coordinates come from the local library.
+ * @param {string} [search]
+ */
 export function readSourceLink(search = '') {
   const query = new URLSearchParams(search);
   const documentId = query.get('document'), rawPage = query.get('page');
@@ -17,10 +20,18 @@ export function readSourceLink(search = '') {
     || (captureId !== null && (!UUID.test(captureId) || !documentId || !pdfSha256 || !page))
     || (annotationId !== null && (!UUID.test(annotationId) || !documentId || !page))
     || Boolean(captureId && annotationId);
-  return { documentId: documentId?.toLowerCase() || null, page, pdfSha256: pdfSha256?.toLowerCase() || null,
-    ...(libraryId !== null ? { libraryId: libraryId.toLowerCase() } : {}), captureId: captureId?.toLowerCase() || null, annotationId: annotationId?.toLowerCase() || null, invalid };
+  return {
+    documentId: documentId?.toLowerCase() || null, page, pdfSha256: pdfSha256?.toLowerCase() || null,
+    ...(libraryId !== null ? { libraryId: libraryId.toLowerCase() } : {}),
+    captureId: captureId?.toLowerCase() || null, annotationId: annotationId?.toLowerCase() || null, invalid,
+  };
 }
 
+/**
+ * @param {import('./types.mjs').SourceTarget | null | undefined} target
+ * @param {string} [search]
+ * @returns {string}
+ */
 export function sourceLinkSearch(target, search = '') {
   const query = new URLSearchParams(search);
   for (const key of PARAMETERS) query.delete(key);
@@ -34,6 +45,11 @@ export function sourceLinkSearch(target, search = '') {
   return query.toString();
 }
 
+/**
+ * @param {unknown} rects
+ * @param {number} [maximum]
+ * @returns {rects is import('./types.mjs').NormalizedRect[]}
+ */
 export function validSourceRects(rects, maximum = 200) {
   return Array.isArray(rects) && rects.length > 0 && rects.length <= maximum && rects.every(rect => {
     if (!rect || typeof rect !== 'object') return false;
@@ -43,18 +59,29 @@ export function validSourceRects(rects, maximum = 200) {
   });
 }
 
+/** @param {import('./types.mjs').SourceTarget} target */
 const key = target => JSON.stringify([target.libraryId || null, target.documentId, target.page, target.pdfSha256 || null,
   target.captureId || null, target.annotationId || null, target.find || '']);
 
-/** In-window reading history, independent from browser Back to the referring app. */
+/**
+ * In-window reading history, independent from browser Back to the referring app.
+ * @param {number} [limit]
+ */
 export function createReadingHistory(limit = 100) {
-  let entries = [], index = -1;
+  /** @type {import('./types.mjs').SourceTarget[]} */
+  let entries = [];
+  let index = -1;
   return {
     current: () => entries[index] || null,
+    /** @param {number} offset */
     destination: offset => entries[index + offset] || null,
     snapshot: () => ({ back: index > 0, forward: index >= 0 && index < entries.length - 1, index, length: entries.length }),
     // Only call after the library acknowledges this deletion. Keep the known
     // physical page, and leave unrelated sources and the history cursor intact.
+    /**
+     * @param {string} documentId
+     * @param {string} annotationId
+     */
     forgetAnnotation(documentId, annotationId) {
       entries = entries.map(target => {
         if (target.documentId !== documentId || target.annotationId !== annotationId) return target;
@@ -63,17 +90,20 @@ export function createReadingHistory(limit = 100) {
       });
       return this.snapshot();
     },
+    /**
+     * @param {import('./types.mjs').SourceTarget} target
+     * @param {{ replace?: boolean, historyIndex?: number }} [options]
+     */
     visit(target, { replace = false, historyIndex } = {}) {
       const saved = structuredClone(target);
-      if (Number.isSafeInteger(historyIndex)) {
+      if (typeof historyIndex === 'number' && Number.isSafeInteger(historyIndex)) {
         if (!entries[historyIndex] || key(entries[historyIndex]) !== key(saved)) throw new Error('阅读历史已变化，请重新选择位置。');
         index = historyIndex; entries[index] = saved;
       } else if (index >= 0 && key(entries[index]) === key(saved)) entries[index] = saved;
       else if (index >= 0 && replace) {
         entries = entries.slice(0, index + 1);
         entries[index] = saved;
-      }
-      else {
+      } else {
         entries = [...entries.slice(0, index + 1), saved].slice(-limit);
         index = entries.length - 1;
       }

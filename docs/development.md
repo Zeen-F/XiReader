@@ -50,6 +50,7 @@ macOS Apple Silicon 桌面开发使用 `npm run desktop`。安装包由 `npm run
 | `npm test` / `npm run test:api` | API 集成测试 |
 | `npm run build` | 准备本地 PDF 资源并构建生产界面 |
 | `npm run test:browser` | Chromium 浏览器回归；需要已有生产构建 |
+| `npm run typecheck` | 基于 JSDoc 与 `tsconfig.json` 对 `shared/`、`src/api.js` 等核心契约做零构建静态类型检查 |
 | `npm run check` | 依次执行 API 测试、生产构建和浏览器回归 |
 | `npm run test:desktop` | 真实 Electron 基础流程；使用 `-- --packaged <应用路径>` 检查打包应用 |
 | `npm run test:desktop:reliability` | 四项可靠性回归；默认清理临时资料，需要保留证据时才设置 `PAPERDESK_ACCEPTANCE_DIR`；打包应用追加 `-- --packaged <应用路径>` |

@@ -1,3 +1,4 @@
+/** @type {readonly Readonly<{ id: import('./types.mjs').HighlightColorId, label: string }>[]} */
 export const HIGHLIGHT_COLORS = Object.freeze([
   { id: 'yellow', label: '黄色' },
   { id: 'green', label: '绿色' },
@@ -8,11 +9,16 @@ export const HIGHLIGHT_COLORS = Object.freeze([
 ]);
 
 export const HIGHLIGHT_COLOR_IDS = Object.freeze(HIGHLIGHT_COLORS.map(color => color.id));
+/** @type {Set<string>} */
 export const HIGHLIGHT_COLOR_SET = new Set(HIGHLIGHT_COLOR_IDS);
 export const HIGHLIGHT_COLOR_LABELS = Object.freeze(
   Object.fromEntries(HIGHLIGHT_COLORS.map(color => [color.id, color.label])),
 );
 
+/**
+ * @param {unknown} value
+ * @returns {value is import('./types.mjs').HighlightColorId}
+ */
 export function isHighlightColor(value) {
   return typeof value === 'string' && HIGHLIGHT_COLOR_SET.has(value);
 }
@@ -21,16 +27,27 @@ export function isHighlightColor(value) {
  * Pure highlights are text highlights without user commentary. They stay on
  * the PDF page (and remain persisted/removable), while keeping the main
  * annotation panel focused on substantive notes and region captures.
+ *
+ * @param {Partial<import('./types.mjs').AnnotationRecord> | null | undefined} annotation
+ * @returns {boolean}
  */
 export function isPureHighlight(annotation) {
-  return Boolean(annotation) && annotation.kind === 'text' && !String(annotation.comment || '').trim();
+  return Boolean(annotation) && annotation?.kind === 'text' && !String(annotation.comment || '').trim();
 }
 
 /**
  * Hit-test normalized PDF page coordinates (0..1) against highlights on a page.
  * Prefers text highlights over enclosing region boxes, then smallest total area.
+ *
+ * @param {import('./types.mjs').AnnotationRecord[]} pageAnnotations
+ * @param {number} nx
+ * @param {number} ny
+ * @param {number} [padX]
+ * @param {number} [padY]
+ * @returns {import('./types.mjs').AnnotationRecord | null}
  */
 export function hitTestPageHighlight(pageAnnotations, nx, ny, padX = 0.005, padY = 0.005) {
+  /** @type {import('./types.mjs').AnnotationRecord | null} */
   let best = null;
   let bestScore = Infinity;
   for (const annotation of pageAnnotations) {

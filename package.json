@@ -16,6 +16,7 @@
     "test": "npm run test:api",
     "test:api": "node scripts/test-isolated.mjs --test --test-timeout=90000 \"tests/*.test.mjs\"",
     "test:browser": "node scripts/test-isolated.mjs scripts/test-browser.mjs",
+    "typecheck": "tsc --noEmit",
     "check": "npm run test:api && npm run build && npm run test:browser",
     "predev": "node scripts/prepare-assets.mjs",
     "plugin:setup": "node scripts/setup-plugin.mjs",
@@ -49,6 +50,7 @@
     "lucide-react": "^0.577.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "typescript": "7.1.2",
     "vite": "8.3.5"
   }
 }

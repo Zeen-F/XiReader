@@ -16,6 +16,7 @@ export const RECOVERY_PRUNE_INTERVAL = 50;
 const ORIGINAL_STAMP = /-(\d{13})-[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.[^.]+$/i;
 const TOP_LEVEL_RECOVERY = /^(?:import-)?[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.json$/i;
 
+/** @param {string} target */
 function safeLstat(target) {
   try {
     return lstatSync(target);
@@ -24,6 +25,7 @@ function safeLstat(target) {
   }
 }
 
+/** @param {string} target */
 function realDirectory(target) {
   const info = safeLstat(target);
   return Boolean(info && !info.isSymbolicLink() && info.isDirectory());
@@ -43,7 +45,27 @@ export function recoveryOriginalGroupKey(filename) {
   return match ? filename.slice(0, match.index) : filename;
 }
 
-function scanDirectory(dir, filterName, groupKeyFor) {
+/**
+ * @typedef {{
+ *   path: string,
+ *   name: string,
+ *   size: number,
+ *   mtimeMs: number,
+ *   nlink: number,
+ *   group: string,
+ *   bucket: 'tx' | 'original',
+ *   rank: number,
+ * }} RecoveryEntry
+ */
+
+/**
+ * @param {string} dir
+ * @param {(name: string) => boolean} filterName
+ * @param {(name: string) => string} groupKeyFor
+ * @param {'tx' | 'original'} bucket
+ * @returns {RecoveryEntry[]}
+ */
+function scanDirectory(dir, filterName, groupKeyFor, bucket) {
   if (!realDirectory(dir)) return [];
   let names;
   try {
@@ -51,6 +73,7 @@ function scanDirectory(dir, filterName, groupKeyFor) {
   } catch {
     return [];
   }
+  /** @type {RecoveryEntry[]} */
   const items = [];
   for (const name of names) {
     if (!name || name.startsWith('.') || name.endsWith('.partial')) continue;
@@ -65,6 +88,8 @@ function scanDirectory(dir, filterName, groupKeyFor) {
       mtimeMs: info.mtimeMs,
       nlink: info.nlink,
       group: groupKeyFor(name),
+      bucket,
+      rank: 0,
     });
   }
   return items;
@@ -89,20 +114,19 @@ export function pruneRecoveries(recoveryDir, options = {}) {
   if (!realDirectory(recoveryDir)) return result;
 
   const policy = { ...DEFAULT_RECOVERY_RETENTION, ...options };
-  const nowMs = Number.isFinite(policy.nowMs) ? policy.nowMs : Date.now();
+  const nowMs = typeof policy.nowMs === 'number' && Number.isFinite(policy.nowMs) ? policy.nowMs : Date.now();
   const ageCutoff = nowMs - Math.max(0, policy.maxAgeMs);
   const recentCutoff = nowMs - Math.max(0, policy.minAgeForSizeEvictionMs);
 
-  const txFiles = scanDirectory(recoveryDir, name => TOP_LEVEL_RECOVERY.test(name), () => '__transactions__')
-    .map(item => ({ ...item, bucket: 'tx' }));
-  const originalFiles = scanDirectory(path.join(recoveryDir, 'originals'), () => true, recoveryOriginalGroupKey)
-    .map(item => ({ ...item, bucket: 'original' }));
+  const txFiles = scanDirectory(recoveryDir, name => TOP_LEVEL_RECOVERY.test(name), () => '__transactions__', 'tx');
+  const originalFiles = scanDirectory(path.join(recoveryDir, 'originals'), () => true, recoveryOriginalGroupKey, 'original');
 
   const all = [...txFiles, ...originalFiles];
   if (!all.length) return result;
 
   // Assign newest-first rank within each logical group so every group preserves
   // its own safety floor independently of high-churn sibling documents.
+  /** @type {Map<string, RecoveryEntry[]>} */
   const groups = new Map();
   for (const item of all) {
     const key = `${item.bucket}:${item.group}`;
@@ -115,7 +139,9 @@ export function pruneRecoveries(recoveryDir, options = {}) {
     list.forEach((item, index) => { item.rank = index; });
   }
 
+  /** @param {RecoveryEntry} item */
   const removable = item => item.nlink === 1;
+  /** @type {Set<RecoveryEntry>} */
   const toRemove = new Set();
 
   // Pass 1: Age-based expiration beyond per-group floor.

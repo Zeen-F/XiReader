@@ -3,7 +3,11 @@ import { codexMessageSources } from './codex-message-source.mjs';
 
 const SOURCE_LINK_LINE = /^\s*\[查看原对话\]\((xireader-message:\/\/[^()\s]+)\)\s*$/gim;
 
-/** Strip standalone internal Codex source-link lines for display in cards and popovers. */
+/**
+ * Strip standalone internal Codex source-link lines for display in cards and popovers.
+ * @param {string | null | undefined} text
+ * @returns {string}
+ */
 export function annotationDisplayText(text) {
   if (!text) return '';
   const cleaned = String(text)
@@ -13,7 +17,12 @@ export function annotationDisplayText(text) {
   return cleaned || String(text);
 }
 
-/** Short plain-text summary for accessible badge tooltips. */
+/**
+ * Short plain-text summary for accessible badge tooltips.
+ * @param {Partial<import('./types.mjs').AnnotationRecord> | null | undefined} annotation
+ * @param {number} [maxLength]
+ * @returns {string}
+ */
 export function annotationBadgeSnippet(annotation, maxLength = 64) {
   const raw = annotationDisplayText(annotation?.comment || '')
     .replace(/[`*_#>\[\]\\]/g, ' ')
@@ -27,6 +36,11 @@ export function annotationBadgeSnippet(annotation, maxLength = 64) {
  * Compute normalized (0..1) anchor positions for inline note badges on one PDF page.
  * Only substantive annotations (non-pure highlights) receive badges.
  * Applies lightweight horizontal nudging when two badges would visually overlap.
+ *
+ * @param {import('./types.mjs').AnnotationRecord[]} pageAnnotations
+ * @param {number} [pageWidth]
+ * @param {number} [pageHeight]
+ * @returns {Array<{ annotation: import('./types.mjs').AnnotationRecord, x: number, y: number }>}
  */
 export function layoutPageNoteBadges(pageAnnotations, pageWidth = 700, pageHeight = 900) {
   const safeW = Math.max(120, Number(pageWidth) || 700);
@@ -48,6 +62,7 @@ export function layoutPageNoteBadges(pageAnnotations, pageWidth = 700, pageHeigh
     })
     .sort((a, b) => a.y - b.y || a.x - b.x || String(a.annotation.createdAt || '').localeCompare(String(b.annotation.createdAt || '')));
 
+  /** @type {Array<{ annotation: import('./types.mjs').AnnotationRecord, x: number, y: number }>} */
   const placed = [];
   for (const item of candidates) {
     let { x, y } = item;
@@ -66,7 +81,7 @@ export function layoutPageNoteBadges(pageAnnotations, pageWidth = 700, pageHeigh
  * Determine which annotations are currently visible inside the reader viewport
  * and which single annotation is closest to the upper-third reading focus line.
  *
- * @param {Array} annotations
+ * @param {import('./types.mjs').AnnotationRecord[]} annotations
  * @param {Map<number, {top: number, height: number}>|Record<number, {top: number, height: number}>} pageBounds
  * @param {{top: number, bottom: number, height: number}} viewportBounds
  * @param {number} currentPage
@@ -76,6 +91,7 @@ export function computeVisibleAnnotations(annotations, pageBounds, viewportBound
   if (!Array.isArray(annotations) || !annotations.length || !viewportBounds || viewportBounds.height <= 0) {
     return { visibleIds: [], primaryId: null };
   }
+  /** @param {number} page */
   const getBounds = page => (pageBounds instanceof Map ? pageBounds.get(page) : pageBounds?.[page]);
   const focusY = viewportBounds.top + viewportBounds.height * 0.28;
   const visibleIds = [];
