@@ -1,0 +1,315 @@
+/* ==================== FLOATING SELECTION PILL BAR & TOAST ==================== */
+.selection-bar {
+  border-radius: 10px;
+  padding: 7px 11px;
+  gap: 7px;
+  background: var(--surface) !important;
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-float);
+  flex-wrap: wrap;
+  animation: none !important;
+  z-index: 45;
+}
+
+.selection-bar .text-button {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.selection-bar .text-button:hover {
+  color: var(--accent);
+}
+
+.toast {
+  top: 54px;
+  bottom: auto;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  padding: 8px 14px;
+  border-radius: 8px;
+  box-shadow: var(--shadow-float);
+  z-index: 80;
+}
+
+[data-theme='ink'] .toast {
+  background: #1e232c;
+  border-color: #364050;
+  color: #f1f4f9;
+}
+
+[data-theme='ink'] .toast.error {
+  background: #2c181a;
+  border-color: #7a2e34;
+  color: #ffd4d6;
+}
+
+.v2-quick-highlights {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 4px;
+}
+
+.v2-hl-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 99px;
+  border: 1.5px solid rgba(0, 0, 0, 0.14);
+  padding: 0;
+  cursor: pointer;
+}
+
+.v2-hl-dot.yellow { background: #f5ce52; }
+.v2-hl-dot.green { background: #64c28e; }
+.v2-hl-dot.blue { background: #6aaef5; }
+.v2-hl-dot.purple { background: #b48ced; }
+.v2-hl-dot.orange { background: #f4a259; }
+.v2-hl-dot.pink { background: #e3849a; }
+.v2-hl-dot:hover { transform: scale(1.12); }
+
+.color-choice.yellow { background: #f5ce52; color: #2b240b; }
+.color-choice.green { background: #64c28e; color: #0e2c1c; }
+.color-choice.blue { background: #6aaef5; color: #0f2540; }
+.color-choice.purple { background: #b48ced; color: #261442; }
+.color-choice.orange { background: #f4a259; color: #3b1e06; }
+.color-choice.pink { background: #e3849a; color: #3b121c; }
+
+.highlight-rect.green { background: #79d9a4; }
+.highlight-rect.blue { background: #8fc7f8; }
+.highlight-rect.purple { background: #c9aef5; }
+.highlight-rect.orange { background: #f8bc7c; }
+.highlight-rect.pink { background: #f29eb0; }
+.highlight-rect.is-hovered { opacity: 0.56; }
+.highlight-rect.is-linked-hover { opacity: 0.66; box-shadow: 0 0 0 1.5px rgba(25, 92, 68, 0.55); }
+.highlight-rect.is-active-popover { opacity: 0.62; box-shadow: 0 0 0 1.5px rgba(20, 24, 28, 0.35); }
+.pdf-paper.has-hovered-highlight .textLayer { cursor: pointer; }
+
+.annotation-badge-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.pdf-note-badge {
+  position: absolute;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+  padding: 0;
+  border-radius: 99px;
+  border: 1.5px solid rgba(255, 255, 255, 0.92);
+  color: #fff;
+  box-shadow: 0 2px 6px rgba(15, 23, 20, 0.24);
+  transform: translate(3px, -35%);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+  z-index: 1;
+}
+
+.pdf-note-badge.is-region {
+  transform: translate(-100%, -45%);
+}
+
+.pdf-note-badge.yellow { background: #d6a526; color: #241d07; }
+.pdf-note-badge.green { background: #2e8b57; }
+.pdf-note-badge.blue { background: #3373b8; }
+.pdf-note-badge.purple { background: #8256b8; }
+.pdf-note-badge.orange { background: #d4742a; }
+.pdf-note-badge.pink { background: #c25870; }
+
+.pdf-note-badge:hover,
+.pdf-note-badge.is-linked,
+.pdf-note-badge.is-active {
+  transform: translate(3px, -35%) scale(1.16);
+  box-shadow: 0 3px 10px rgba(15, 23, 20, 0.34), 0 0 0 2px rgba(255, 255, 255, 0.9);
+  z-index: 3;
+}
+
+.pdf-note-badge.is-region:hover,
+.pdf-note-badge.is-region.is-linked,
+.pdf-note-badge.is-region.is-active {
+  transform: translate(-100%, -45%) scale(1.16);
+}
+
+/* ==================== ANNOTATIONS FILTER BAR & CARD ACTIONS ==================== */
+.annotations-body {
+  padding: 10px 12px 16px;
+}
+
+.annotations-body .section-eyebrow,
+.annotations-body > h2,
+.annotations-body > .notes-intro {
+  display: none;
+}
+
+.v2-ann-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-bottom: 8px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+
+.v2-ann-filters {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.v2-filter-pill {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.v2-filter-pill:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.v2-filter-pill[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.v2-ann-toolbar-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.v2-ann-follow-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  font-size: 11px;
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.v2-ann-color-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.v2-ann-color-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 99px;
+  border: 1.5px solid var(--line-strong);
+  padding: 0;
+}
+
+.v2-ann-color-dot.yellow { background: #f5ce52; }
+.v2-ann-color-dot.green { background: #64c28e; }
+.v2-ann-color-dot.blue { background: #6aaef5; }
+.v2-ann-color-dot.purple { background: #b48ced; }
+.v2-ann-color-dot.orange { background: #f4a259; }
+.v2-ann-color-dot.pink { background: #e3849a; }
+.v2-ann-color-dot[aria-pressed="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.annotation-card {
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+}
+
+.annotation-top-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.annotation-in-view-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: 99px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.annotation-card.is-reading-active {
+  border-top-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  border-right-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  border-bottom-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+}
+
+.annotation-card.is-linked-hover,
+.annotation-card.is-popover-active {
+  border-top-color: var(--accent);
+  border-right-color: var(--accent);
+  border-bottom-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.v2-ann-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.v2-ann-card-actions .annotation-discuss {
+  margin: 0;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  border-radius: 6px;
+}
+
+.v2-ann-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink-2);
+  font-size: 11.5px;
+}
+
+.v2-ann-action-btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+.v2-ann-action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
