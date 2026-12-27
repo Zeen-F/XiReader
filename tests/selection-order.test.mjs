@@ -2,6 +2,34 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { orderTextItems } from '../src/selection.js';
 
+test('a tall marginal run cannot pull contact lines or diagram labels into the body', () => {
+  const rows = Array.from({ length: 8 }, (_, i) => ({
+    id: `row-${i}`, x: 90, y: 40 + 18 * i, width: 420, height: 14,
+  }));
+  const extras = [
+    { id: 'contact', x: 90, y: 215, width: 170, height: 12 },
+    { id: 'diagram', x: 140, y: 260, width: 160, height: 12 },
+    { id: 'stamp', x: 18, y: 73, width: 21, height: 265 },
+  ];
+  const ordered = orderTextItems([...extras, ...rows]);
+  assert.deepEqual(ordered.map(item => item.id), [...rows, ...extras].map(item => item.id));
+  assert.equal(new Set(ordered.map(item => item.line)).size, ordered.length);
+});
+
+test('sideways labels are independent of narrow upright glyphs and page column detection', () => {
+  const items = [
+    { id: 'label', x: 291, y: 48, width: 12, height: 36, angle: 90 },
+    { id: 'l1', x: 40, y: 40, width: 230, height: 14 },
+    { id: 'r1', x: 310, y: 40, width: 240, height: 14 },
+    { id: 'i', x: 271, y: 40, width: 3, height: 14 },
+    { id: 'l2', x: 40, y: 65, width: 230, height: 14 },
+    { id: 'r2', x: 310, y: 65, width: 240, height: 14 },
+  ];
+  const ordered = orderTextItems(items);
+  assert.deepEqual(ordered.map(item => item.id), ['l1', 'i', 'l2', 'r1', 'r2', 'label']);
+  assert.equal(ordered[0].line, ordered[1].line);
+});
+
 test('IEEE two-column layout with spanning figure captions, tight gutter and copyright footer keeps left column contiguous', () => {
   // Simulates an IEEE JSSC 2-column page (width 600, gutter ~11px = 1.8% of width,
   // height 14px) with source items interleaved row-by-row across left & right columns,
