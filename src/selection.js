@@ -1,4 +1,5 @@
-// Keep PDF.js' positioned text untouched; only its DOM reading order is changed.
+// Keep native character selection. Match the transparent text to the PDF before
+// ordering the DOM so the visible selection and the saved quote agree.
 const preparedLayers = new WeakMap();
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const LETTER_OR_NUMBER = /[\p{L}\p{N}]/u;
@@ -292,11 +293,27 @@ function orderingBoxes(items) {
   });
 }
 
-/** Pure geometric reading-order helper. Items use unrotated x/y/width/height. */
+/** Items use unrotated page coordinates and an optional run angle in degrees. */
 export function orderTextItems(items) {
   if (!items.length) return [];
   const indexed = items.map((item, sourceIndex) => ({ ...item, sourceIndex: item.sourceIndex ?? sourceIndex }));
-  return readingBlocks(orderingBoxes(indexed)).flatMap((lineItems, line) => lineItems.map(item => ({ ...item.original, line })));
+  // A sideways margin stamp can overlap dozens of rows. If it reaches lineGroups,
+  // its growing line box absorbs unrelated paragraphs, captions and figure labels.
+  // Keep these runs selectable, but out of both baseline and column detection.
+  const height = median(indexed.map(item => item.height).filter(value => value > 0));
+  const body = [], sideways = [];
+  for (const item of indexed) {
+    const vertical = Number.isFinite(item.angle)
+      ? Math.abs(Math.sin(item.angle * Math.PI / 180)) > Math.SQRT1_2
+      : item.height > 2 * item.width && item.height > 2.5 * height;
+    (vertical ? sideways : body).push(item);
+  }
+  const lines = readingBlocks(orderingBoxes(body.length ? body : indexed));
+  const ordered = lines.flatMap((lineItems, line) => lineItems.map(item => ({ ...item.original, line })));
+  if (body.length) {
+    sideways.forEach((item, index) => ordered.push({ ...item, line: lines.length + index }));
+  }
+  return ordered;
 }
 
 function textSpans(layer) {
@@ -305,13 +322,31 @@ function textSpans(layer) {
   return [...layer.children].filter(element => element.tagName === 'SPAN' && !element.querySelector('span') && element.textContent.length > 0);
 }
 
-/** Reorder native-selectable text without changing PDF text, styles, or positions. */
-export function prepareTextLayer(layer, { rotation = 0, paperBounds } = {}) {
+/** Reorder native-selectable text without changing text content or its origin. */
+export function prepareTextLayer(layer, { rotation = 0, paperBounds, textItems, scale = 1 } = {}) {
   if (!layer) return [];
   paperBounds ||= layer.parentElement?.getBoundingClientRect() || layer.getBoundingClientRect();
   const items = textSpans(layer).map((span, sourceIndex) => ({
-    span, sourceIndex, ...unrotateRect(span.getBoundingClientRect(), paperBounds, rotation),
+    span, sourceIndex, angle: Number.parseFloat(span.style.getPropertyValue('--rotate')),
+    ...unrotateRect(span.getBoundingClientRect(), paperBounds, rotation),
   }));
+  // PDF.js measures a canvas font, but fallback fonts in the DOM can differ.
+  // A small mismatch accumulates across a line and shifts the pointer by words.
+  // Measure the whole layer above before writing any scales to avoid reflows.
+  const runs = textItems?.filter(item => item.str);
+  if (runs?.length === items.length) {
+    for (const item of items) {
+      const { span, width, angle, sourceIndex } = item;
+      const run = runs[sourceIndex];
+      const target = run.width * scale;
+      const scaleX = Number(span.style.getPropertyValue('--scale-x'));
+      if (angle || run.dir === 'ttb' || run.str !== span.textContent || !run.str.trim()) continue;
+      if (![scaleX, width, target].every(value => Number.isFinite(value) && value > 0)
+        || Math.abs(target - width) < 0.5) continue;
+      span.style.setProperty('--scale-x', String(scaleX * target / width));
+      item.width = target;
+    }
+  }
   const valid = items.filter(item => [item.x, item.y, item.width, item.height].every(Number.isFinite));
   const ordered = orderTextItems(valid);
   for (const child of [...layer.children]) if (child.tagName === 'BR') child.remove();

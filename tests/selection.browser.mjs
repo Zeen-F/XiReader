@@ -10,7 +10,7 @@ const assert = (condition, message) => { if (!condition) throw new Error(message
 const equal = (actual, expected, label) => assert(actual === expected, `${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
 const words = text => text.replace(/\s+/g, ' ').trim();
 
-async function fixture(items, { width = 620, height = 380, rotation = 0 } = {}) {
+async function fixture(items, { width = 620, height = 380, rotation = 0, textItems, scale } = {}) {
   window.getSelection().removeAllRanges();
   host.replaceChildren();
   const paper = document.createElement('div');
@@ -48,13 +48,19 @@ async function fixture(items, { width = 620, height = 380, rotation = 0 } = {}) 
     if (item.fontFamily) span.style.fontFamily = item.fontFamily;
     if (item.fontWeight) span.style.fontWeight = item.fontWeight;
     if (item.width) span.style.width = `${item.width}px`;
+    if (item.angle || item.scaleX) {
+      span.style.setProperty('--rotate', `${item.angle || 0}deg`);
+      span.style.setProperty('--scale-x', String(item.scaleX || 1));
+      span.style.transformOrigin = '0 0';
+      span.style.transform = 'rotate(var(--rotate)) scaleX(var(--scale-x))';
+    }
     nodes[item.key] = span;
     layer.append(span);
   }
   paper.append(layer);
   host.append(prefix, paper, suffix);
   await document.fonts.ready;
-  await prepareTextLayer(layer, { rotation, paperBounds: paper.getBoundingClientRect() });
+  await prepareTextLayer(layer, { rotation, paperBounds: paper.getBoundingClientRect(), textItems, scale });
   return { paper, layer, nodes, prefix, suffix, read: () => readPdfSelection(layer, paper, window.getSelection()) };
 }
 
@@ -90,6 +96,39 @@ test('footer drawn before body cannot appear between selected body lines', async
   ]);
   equal(words(quote(select(f, 'first', 0, 'second'))), 'First body line. Second body line.', 'Source-order correction');
   assert(!quote(f.read()).includes('FOOTER'), 'Unselected footer leaked');
+});
+
+test('a rotated stamp, contacts and chart labels stay out of a native abstract selection in both directions', async () => {
+  const f = await fixture([
+    { key: 'stamp', text: 'Vertical publication notice', x: 12, y: 351, angle: -90, width: 270 },
+    { key: 'author', text: 'Contact details', x: 70, y: 240 },
+    { key: 'chart', text: 'Chart labels', x: 120, y: 300 },
+    { key: 'a', text: 'Start with one line.', x: 70, y: 28 },
+    { key: 'b', text: 'Continue here.', x: 70, y: 56 },
+    { key: 'c', text: 'Cross the margin.', x: 70, y: 84 },
+    { key: 'd', text: 'Finish in this line.', x: 70, y: 112 },
+  ]);
+  for (const reverse of [false, true]) {
+    const result = select(f, 'a', 6, 'd', 9, reverse);
+    equal(quote(result), 'with one line.\nContinue here.\nCross the margin.\nFinish in', 'Only selected body characters');
+    assert(!/Vertical|Contact|Chart/.test(window.getSelection().toString()), 'Native selection highlighted unrelated runs');
+    assert(result.rects.every(r => r.x * 620 >= 69 && (r.y + r.height) * 380 < 150), 'Highlight escaped the body');
+  }
+  equal(quote(select(f, 'stamp', 9, 'stamp', 20)), 'publication', 'Margin text remains selectable');
+});
+
+test('the last word follows the PDF run width, including zoom, empty runs and rotated pages', async () => {
+  const text = 'First second final';
+  for (const rotation of [0, 90]) {
+    const f = await fixture([{ key: 'a', text, x: 20, y: 45, scaleX: 1.8 }], {
+      rotation, scale: 2, textItems: [{ str: '', width: 0 }, { str: text, width: 80 }],
+    });
+    const result = select(f, 'a', text.indexOf('final'));
+    equal(quote(result), 'final', 'Final word');
+    const r = result.rects[0];
+    const end = rotation ? (r.y + r.height) * 380 : (r.x + r.width) * 620;
+    assert(Math.abs(end - 180) < 1, `Word ends at ${end}, expected the printed edge at 180`);
+  }
 });
 
 test('forward partial-word selection contains exactly the selected characters', async () => {

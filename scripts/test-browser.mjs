@@ -66,10 +66,10 @@ async function selectionRegression(context) {
   await page.getByRole('button', { name: 'Run selection tests' }).click();
   await page.waitForFunction(() => window.selectionTestResults !== undefined, undefined, { timeout: 30000 });
   const result = await page.evaluate(() => window.selectionTestResults);
-  assert.equal(result.total, 18, 'The browser runner must execute all 18 selection regressions');
+  assert.equal(result.total, 20, 'The browser runner must execute all 20 selection regressions');
   assert.equal(result.failed, 0, JSON.stringify(result.tests.filter(test => test.status !== 'PASS'), null, 2));
-  assert.equal(result.passed, 18);
-  console.log('PASS: all 18 real-DOM selection regressions');
+  assert.equal(result.passed, result.total);
+  console.log(`PASS: all ${result.total} real-DOM selection regressions`);
   await page.close();
 }
 

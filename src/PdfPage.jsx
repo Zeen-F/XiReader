@@ -45,7 +45,8 @@ export default function PdfPage({ pdf, documentId, geometry, layoutCount, captio
       const paper = paperRef.current;
       paper.style.width = `${viewport.width}px`; paper.style.height = `${viewport.height}px`;
       paper.style.setProperty('--user-unit', String(viewport.userUnit || 1));
-      paper.style.setProperty('--total-scale-factor', String(scale * (viewport.userUnit || 1)));
+      const textScale = scale * (viewport.userUnit || 1);
+      paper.style.setProperty('--total-scale-factor', String(textScale));
       paper.style.setProperty('--scale-round-x', '1px'); paper.style.setProperty('--scale-round-y', '1px');
       const canvas = window.document.createElement('canvas');
       const ratio = rasterRatio(viewport.width, viewport.height, window.devicePixelRatio || 1, layoutCount);
@@ -62,7 +63,10 @@ export default function PdfPage({ pdf, documentId, geometry, layoutCount, captio
       textLayer = new TextLayer({ textContentSource: content, container: textRef.current, viewport });
       await textLayer.render();
       if (cancelled) return;
-      prepareTextLayer(textRef.current, { rotation: viewport.rotation, paperBounds: paper.getBoundingClientRect() });
+      prepareTextLayer(textRef.current, {
+        rotation: viewport.rotation, paperBounds: paper.getBoundingClientRect(),
+        textItems: content.items, scale: textScale,
+      });
       const end = window.document.createElement('div'); end.className = 'endOfContent'; textRef.current.append(end);
       record.ready = true;
       setReady(true); callbacks.current.onReady(page, true);
