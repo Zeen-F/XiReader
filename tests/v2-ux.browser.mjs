@@ -72,15 +72,26 @@ export async function v2UxWorkflow({ browser, base, documentId }) {
     await page.keyboard.press('b');
     await expect(page.getByRole('button', { name: '展开书签', exact: true })).toBeVisible();
 
-    // 3. Quick 1-click highlight dot + Annotation filter pills
-    const text = page.locator('.textLayer span').first();
-    await expect(text).toBeVisible();
-    const box = await text.boundingBox();
-    await page.mouse.move(box.x + 1, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2, { steps: 5 });
-    await page.mouse.up();
-    await expect(page.getByRole('button', { name: '快速绿色高亮', exact: true })).toBeVisible();
+    // 3. 6-color quick highlights, pure highlights hidden from default annotations tab, direct PDF popover cancel/recolor/annotate
+    const selectSpan = async locator => {
+      await expect(locator).toBeVisible();
+      const box = await locator.boundingBox();
+      await page.mouse.move(box.x + 1, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2, { steps: 5 });
+      await page.mouse.up();
+    };
+    const clickHighlightOnPdf = async id => {
+      const rect = page.locator(`.highlight-rect[data-annotation="${id}"]`).first();
+      await expect(rect).toBeVisible();
+      const box = await rect.boundingBox();
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    };
+
+    await selectSpan(page.locator('.textLayer span').first());
+    for (const label of ['黄色', '绿色', '蓝色', '紫色', '橙色', '粉色']) {
+      await expect(page.getByRole('button', { name: `快速${label}高亮`, exact: true })).toBeVisible();
+    }
     const highlight = page.getByRole('button', { name: '快速绿色高亮', exact: true });
     if (documentId) {
       const endpoint = base+'/api/documents/'+documentId+'/annotations';
@@ -105,16 +116,115 @@ export async function v2UxWorkflow({ browser, base, documentId }) {
       await highlight.click();
     }
     await expect(page.locator('.toast.success')).toContainText('高亮');
+    const greenRect = page.locator('.highlight-rect.green').last();
+    await expect(greenRect).toBeVisible();
+    const editedId = await greenRect.getAttribute('data-annotation');
+    assert.ok(editedId);
 
+    // Pure highlight should NOT clutter default 批注 tab and should NOT show an inline PDF note badge
+    await expect(page.locator(`.pdf-note-badge[data-note-badge="${editedId}"]`)).toHaveCount(0);
     await page.getByRole('tab', { name: /^批注/ }).click();
     const filterBar = page.locator('.v2-ann-toolbar');
     await expect(filterBar).toBeVisible();
-    await filterBar.getByRole('button', { name: '仅本页', exact: true }).click();
-    await expect(page.locator('.annotation-card').first()).toBeVisible();
-    await filterBar.getByRole('button', { name: '筛选绿色批注', exact: true }).click();
-    await expect(page.locator('.annotation-card.border-green').first()).toBeVisible();
+    const editedCard = page.locator(`.annotation-card[data-annotation-id="${editedId}"]`);
+    await expect(editedCard).toHaveCount(0);
+    await filterBar.getByRole('button', { name: /^仅高亮 / }).click();
+    await expect(editedCard).toBeVisible();
     await filterBar.getByRole('button', { name: '全部', exact: true }).click();
-    await filterBar.getByRole('button', { name: '筛选绿色批注', exact: true }).click();
+    await expect(editedCard).toHaveCount(0);
+
+    // Clicking a highlight directly on the PDF opens the floating highlight popover for 6-color recolor
+    await clickHighlightOnPdf(editedId);
+    const hlPopover = page.getByRole('toolbar', { name: '高亮快捷操作', exact: true });
+    await expect(hlPopover).toBeVisible();
+    await hlPopover.getByRole('button', { name: '高亮颜色：蓝色', exact: true }).click();
+    await expect(page.locator(`.highlight-rect.blue[data-annotation="${editedId}"]`).first()).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(hlPopover).toHaveCount(0);
+
+    // Create a second pure highlight in orange and cancel it in 1 click directly on the PDF
+    await selectSpan(page.locator('.textLayer span').nth(2));
+    await page.getByRole('button', { name: '快速橙色高亮', exact: true }).click();
+    const orangeRect = page.locator('.highlight-rect.orange').last();
+    await expect(orangeRect).toBeVisible();
+    const orangeId = await orangeRect.getAttribute('data-annotation');
+    assert.ok(orangeId && orangeId !== editedId);
+    await clickHighlightOnPdf(orangeId);
+    await expect(hlPopover).toBeVisible();
+    await hlPopover.getByRole('button', { name: '取消高亮', exact: true }).click();
+    await expect(hlPopover).toHaveCount(0);
+    await expect(page.locator(`.highlight-rect[data-annotation="${orangeId}"]`)).toHaveCount(0);
+    await expect(page.locator('.toast.success')).toContainText('已取消高亮');
+
+    // Promote the blue pure highlight into a full annotation from the PDF popover
+    await clickHighlightOnPdf(editedId);
+    await expect(hlPopover).toBeVisible();
+    await hlPopover.getByRole('button', { name: '写批注', exact: true }).click();
+    await expect(hlPopover).toHaveCount(0);
+    await expect(editedCard).toBeVisible();
+    const inlineEditor = editedCard.getByRole('textbox', { name: '编辑批注内容', exact: true });
+    await expect(inlineEditor).toBeFocused();
+    await inlineEditor.fill('复位后：\n\\[\nV_X=V_Y=V_{DD}\n\\]\n差分电压为 $V_X - V_Y = 0$。');
+    await editedCard.getByRole('button', { name: '预览', exact: true }).click();
+    await expect(editedCard.locator('.annotation-edit-preview .katex-display')).toHaveCount(1);
+    await editedCard.getByRole('button', { name: '编辑', exact: true }).click();
+    await editedCard.getByRole('button', { name: '保存', exact: true }).click();
+    await expect(editedCard).toHaveClass(/border-blue/);
+    await expect(editedCard.locator('.codex-math-block .katex-display')).toHaveCount(1);
+    await expect(editedCard.locator('.codex-math-inline .katex')).toHaveCount(1);
+    await expect(editedCard.locator('.annotation-comment')).not.toContainText('\\[');
+    await filterBar.getByRole('button', { name: '仅本页', exact: true }).click();
+    await filterBar.getByRole('button', { name: '筛选蓝色批注', exact: true }).click();
+    await expect(editedCard).toBeVisible();
+
+    // Clear filters, then perform a second edit via bottom action bar + expanded modal + color change to purple + Ctrl+Enter
+    await filterBar.getByRole('button', { name: '全部', exact: true }).click();
+    await filterBar.getByRole('button', { name: '筛选蓝色批注', exact: true }).click();
+    await editedCard.locator('.v2-ann-card-actions').getByRole('button', { name: '编辑', exact: true }).click();
+    await editedCard.getByRole('button', { name: '放大编辑批注', exact: true }).click();
+    const editModal = page.getByRole('dialog', { name: '编辑批注窗口', exact: true });
+    await expect(editModal).toBeVisible();
+    const modalTextbox = editModal.getByRole('textbox', { name: '编辑批注内容', exact: true });
+    await expect(modalTextbox).toBeFocused();
+    await modalTextbox.fill('二次修改：\\(T\\_{skew} = \\Delta T_1 + \\Delta T_2\\)');
+    await editModal.getByRole('button', { name: '高亮颜色：紫色', exact: true }).click();
+    await modalTextbox.press('Control+Enter');
+    await expect(editModal).toHaveCount(0);
+    await expect(editedCard).toHaveClass(/border-purple/);
+    await expect(page.locator(`.highlight-rect.purple[data-annotation="${editedId}"]`).first()).toBeVisible();
+    await expect(editedCard.locator('.annotation-comment')).toContainText('二次修改');
+    await expect(editedCard.locator('.codex-math-inline .katex')).toHaveCount(1);
+    await expect(editedCard.locator('.katex-error')).toHaveCount(0);
+
+    // Scheme A + B: inline PDF note badge -> rich KaTeX popover preview + sidebar follow/viewport tag + bidirectional hover
+    const noteBadge = page.locator(`.pdf-note-badge.purple[data-note-badge="${editedId}"]`);
+    await expect(noteBadge).toBeVisible();
+    await expect(editedCard).toHaveAttribute('data-in-viewport', 'true');
+    await expect(editedCard).toContainText('当前可见');
+    const followBtn = filterBar.getByRole('button', { name: '跟随正文', exact: true });
+    await expect(followBtn).toHaveAttribute('aria-pressed', 'true');
+    await editedCard.hover();
+    await expect(page.locator(`.highlight-rect[data-annotation="${editedId}"]`).first()).toHaveClass(/is-linked-hover/);
+    await noteBadge.click();
+    await expect(hlPopover).toBeVisible();
+    const popoverPreview = hlPopover.getByLabel('贴文批注预览');
+    await expect(popoverPreview).toBeVisible();
+    await expect(popoverPreview).toContainText('二次修改');
+    await expect(popoverPreview.locator('.katex')).toHaveCount(1);
+    await expect(popoverPreview.locator('.katex-error')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(hlPopover).toHaveCount(0);
+
+    // Escape exits expanded modal -> inline edit -> reading view without collapsing #notes-panel
+    await editedCard.locator('.v2-ann-card-actions').getByRole('button', { name: '编辑', exact: true }).click();
+    await editedCard.getByRole('button', { name: '放大编辑批注', exact: true }).click();
+    await expect(editModal).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(editModal).toHaveCount(0);
+    await expect(editedCard.getByRole('textbox', { name: '编辑批注内容', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(editedCard.getByRole('textbox', { name: '编辑批注内容', exact: true })).toHaveCount(0);
+    await expect(page.locator('#notes-panel')).not.toHaveClass(/collapsed/);
 
     // 4. Sidebar resize & compact shelf toggle
     const separator = page.getByRole('separator', { name: '调整文献栏宽度', exact: true });

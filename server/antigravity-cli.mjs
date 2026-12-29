@@ -451,7 +451,7 @@ export async function runAntigravityTurn({
           return;
         }
         if (capExceeded) {
-          finishSuccess(accumulated.slice(0, MAX_ANSWER));
+          finishError(new Error('回答超过本机容量上限，仅保留已收到的部分。'));
           return;
         }
         const combinedError = `${finalResult?.error || ''}\n${stderrText}`;
@@ -479,7 +479,11 @@ export async function runAntigravityTurn({
           );
           return;
         }
-        const answer = (finalResult?.response || accumulated).trim().slice(0, MAX_ANSWER);
+        const answer = (finalResult?.response || accumulated).trim();
+        if (answer.length > MAX_ANSWER) {
+          finishError(new Error('回答超过本机容量上限，仅保留已收到的部分。'));
+          return;
+        }
         if (!answer) {
           finishError(new Error('本机 Antigravity CLI 没有返回可用文字。'));
           return;

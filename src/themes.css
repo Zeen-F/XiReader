@@ -61,6 +61,9 @@
 
   --hl-yellow-solid: #d6a526;
   --hl-green-solid: #2e8b57;
+  --hl-blue-solid: #3373b8;
+  --hl-purple-solid: #8256b8;
+  --hl-orange-solid: #d4742a;
   --hl-pink-solid: #c25870;
 
   --shadow-float: 0 12px 30px rgba(20, 24, 28, 0.12), 0 1px 3px rgba(20, 24, 28, 0.06);
@@ -125,6 +128,9 @@
 
   --hl-yellow-solid: #e2b93b;
   --hl-green-solid: #4bb596;
+  --hl-blue-solid: #68a8ef;
+  --hl-purple-solid: #b48ced;
+  --hl-orange-solid: #f09e54;
   --hl-pink-solid: #e07a91;
 
   --shadow-float: 0 16px 38px rgba(0, 0, 0, 0.52), 0 1px 4px rgba(0, 0, 0, 0.35);
@@ -238,6 +244,9 @@ input[type="number"] {
 
 .annotation-card.border-yellow { border-left-color: var(--hl-yellow-solid); }
 .annotation-card.border-green { border-left-color: var(--hl-green-solid); }
+.annotation-card.border-blue { border-left-color: var(--hl-blue-solid); }
+.annotation-card.border-purple { border-left-color: var(--hl-purple-solid); }
+.annotation-card.border-orange { border-left-color: var(--hl-orange-solid); }
 .annotation-card.border-pink { border-left-color: var(--hl-pink-solid); }
 
 .notes-conflict, .draft-hint, .inline-error, .scan-notice, .contents-offset {

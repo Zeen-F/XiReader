@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { exchangeDigest } from './answer-export.mjs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
@@ -8,18 +9,18 @@ function within(root, target) { const r=path.relative(root,target); return !r.st
 function checked(root, target) { let cursor=target; while(!fs.existsSync(cursor))cursor=path.dirname(cursor); if(!within(root,fs.realpathSync(cursor)))throw new Error('导出位置指向知识库之外。');return target; }
 function write(file, bytes) { const temp=file+'.'+randomUUID()+'.tmp'; try{fs.writeFileSync(temp,bytes,{flag:'wx',mode:0o600});const fd=fs.openSync(temp,'r+');try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}fs.renameSync(temp,file);if(hash(fs.readFileSync(file))!==hash(bytes))throw new Error('导出读回校验失败。');}finally{if(fs.existsSync(temp))fs.unlinkSync(temp);} }
 
-export function registerKnowledgeExport({ app, vaultStore, documentOr404, HttpError, objectBody, stringValue, uuidValue, pageValue, rectanglesValue }) {
+export function registerKnowledgeExport({ app, reader, readingDocument, vaultStore, answerForExport, documentOr404, HttpError, objectBody, stringValue, uuidValue, pageValue, rectanglesValue }) {
   const requireVault = () => {
     if (!vaultStore) throw new HttpError(409, '请先在 XiReader 连接 Obsidian 知识库，再发送到知识工作台。');
   };
-  app.get('/api/integrations/knowledge/status', (_req, res) => {
+  reader.get('/api/integrations/knowledge/status', (_req, res) => {
     requireVault();
     res.json({ schema: 'paperdesk-knowledge/v1', vaultPath: vaultStore.vaultDir,
       subdir: relative(vaultStore.vaultDir, vaultStore.rootDir) });
   });
-  app.get('/api/integrations/knowledge/source/:id', (req, res) => {
+  reader.get('/api/integrations/knowledge/source/:id', async (req, res) => {
     requireVault();
-    const id = uuidValue(req.params.id, '文献'), doc = documentOr404(id);
+    const id = uuidValue(req.params.id, '文献'), doc = await readingDocument(id);
     const record = vaultStore.readDocument(id);
     vaultStore.readPdfSnapshot(id, doc.sha256);
     res.json({ documentId: id, pdfSha256: doc.sha256, pageCount: doc.page_count,
@@ -64,6 +65,53 @@ export function registerKnowledgeExport({ app, vaultStore, documentOr404, HttpEr
       throw new HttpError(409, '来源采集、附件或原 PDF 已改变或不完整，未跳转。请核对原包并等待同步完成。');
     }
   });
+  // Both preview and commit resolve the original local turn from scratch.
+  // The renderer never supplies the answer, PDF text, page or attachment.
+  const answer = (commit) => (req, res) => {
+    requireVault();
+    if (process.env.XIREADER_DISABLE_ANSWER_EXPORT === '1') throw new HttpError(409, '独立回答收藏已暂停。');
+    if (typeof answerForExport !== 'function') {
+      throw new HttpError(409, '当前 AI 组件不支持导出回答。原对话已保留，升级组件后可重试。');
+    }
+    const body = objectBody(req.body, ['documentId','sessionId','turnRequestId','itemId',
+      ...(commit ? ['previewHash','comment'] : [])]);
+    const doc = documentOr404(uuidValue(body.documentId,'文献'));
+    const base = answerForExport(doc, uuidValue(body.sessionId,'会话'),
+      uuidValue(body.turnRequestId,'原轮次'), stringValue(body.itemId,'回答',500,{nonempty:true}));
+    const {id} = base;
+    const previewHash = exchangeDigest(base);
+    if (commit && body.previewHash !== previewHash) throw new HttpError(409,'原回答或参考资料已变化，请重新预览。');
+    const comment = commit ? stringValue(body.comment,'附言',20000) : '';
+    const folder = checked(vaultStore.vaultDir,path.join(vaultStore.rootDir,'Exports',id));
+    const file = checked(vaultStore.vaultDir,path.join(folder,'manifest.json'));
+    const intent = checked(vaultStore.vaultDir,path.join(folder,'.request.json'));
+    const packet = { ...base, comment };
+    const sha256 = exchangeDigest(packet);
+    if (fs.existsSync(file)) {
+      const stat = fs.statSync(file);
+      if (!stat.isFile() || stat.size>8*1024*1024) throw new HttpError(409,'已收藏的清单不可读。');
+      const {sha256:savedDigest,comment:savedComment,...saved} = JSON.parse(fs.readFileSync(file,'utf8'));
+      if (exchangeDigest(saved)!==previewHash || typeof savedComment!=='string' ||
+          exchangeDigest({...saved,comment:savedComment})!==savedDigest ||
+          (commit && savedDigest!==sha256) ||
+          (fs.existsSync(intent) && JSON.parse(fs.readFileSync(intent,'utf8')).sha256!==savedDigest))
+        throw new HttpError(409,'该轮回答的原收藏或附言不一致，未覆盖。');
+      if (!commit) return res.json({...base,previewHash,comment:savedComment,saved:true});
+      return res.json({id,duplicate:true,relativePath:relative(vaultStore.vaultDir,folder)});
+    }
+    if (!commit) return res.json({...base,previewHash,comment:'',saved:false});
+    fs.mkdirSync(folder,{recursive:true});
+    if (fs.existsSync(intent)) {
+      if (JSON.parse(fs.readFileSync(intent,'utf8')).sha256!==sha256)
+        throw new HttpError(409,'该轮收藏已有待完成请求，请按原附言重试。');
+    } else write(intent,JSON.stringify({sha256}));
+    // v1 has only text evidence. A region is explicitly pixel-free. The manifest
+    // is the final commit marker, after the durable request receipt.
+    write(file,JSON.stringify({...packet,sha256},null,2));
+    return res.status(201).json({id,duplicate:false,relativePath:relative(vaultStore.vaultDir,folder)});
+  };
+  app.post('/api/integrations/knowledge/answer/preview',answer(false));
+  app.post('/api/integrations/knowledge/answer',answer(true));
   app.post('/api/integrations/knowledge/export', (req,res) => {
     requireVault();
     const body=objectBody(req.body,['requestId','documentId','page','rects','quote','comment','image']);

@@ -1,12 +1,22 @@
-import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { Languages, X, LoaderCircle, Copy, ExternalLink } from 'lucide-react';
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Languages, X, LoaderCircle, Copy, ExternalLink, History, Check, Trash2, ChevronDown, ChevronUp, RotateCcw, Settings2 } from 'lucide-react';
 import { api } from './api.js';
 import './translation.css';
 import { hasConfirmedTranslationProfile } from './translation-profile.mjs';
+import { computeTranslationPopoverPosition, selectionAnchorBox } from './translation-popover-position.mjs';
+import {
+  clearTranslationHistoryForDocument,
+  readTranslationHistory,
+  recordTranslationHistory,
+  removeTranslationHistoryItem,
+  saveTranslationHistory,
+} from './translation-history.mjs';
 
 const ALLOWANCE = { standard: 50000, advanced: 1000000 };
 const keyOf = selection => selection?.kind !== 'region' && selection?.quote ? JSON.stringify([selection.documentId, selection.page, selection.quote]) : selection?.kind === 'region' ? 'region' : '';
 const PROVIDERS = { baidu: '百度翻译', azure: 'Azure Translator', deepl: 'DeepL', 'openai-compatible': '自定义（OpenAI 兼容）' };
+const PROVIDER_SHORT = { baidu: '百度', azure: 'Azure', deepl: 'DeepL', 'openai-compatible': '自定义' };
 const DEEPL_FREE = 'https://api-free.deepl.com/v2/translate';
 const DEEPL_PRO = 'https://api.deepl.com/v2/translate';
 const defaults = (provider = 'baidu') => ({ provider, appId: '', apiKey: '', tier: 'standard', monthlyLimit: provider === 'azure' ? '2000000' : '50000', endpoint: provider === 'azure' ? 'https://api.cognitive.microsofttranslator.com/translate' : '', deeplEndpoint: '', region: '', model: '' });
@@ -24,19 +34,91 @@ function formFrom(settings) {
 const limitFor = form => form.provider === 'baidu' ? ALLOWANCE[form.tier] : 10000000;
 const blankForm = defaults();
 
-const Translation = forwardRef(function Translation({ documentId, page, selection, onModalChange, onResultChange }, ref) {
+const Translation = forwardRef(function Translation({
+  libraryId,
+  documentId,
+  documentTitle,
+  page,
+  selection,
+  overlaySlot,
+  onJumpPage,
+  onModalChange,
+  onResultChange,
+  onAnchorChange,
+  onHistoryStateChange,
+}, ref) {
   const [activeProvider, setActiveProvider] = useState('baidu');
   const [settings, setSettings] = useState(null), [settingsOpen, setSettingsOpen] = useState(false);
   const [form, setForm] = useState(blankForm), [settingsBusy, setSettingsBusy] = useState(false), [settingsError, setSettingsError] = useState(''), [settingsStatus, setSettingsStatus] = useState(''), [confirmClear, setConfirmClear] = useState(false);
   const [testResult, setTestResult] = useState(null);
   const testVersion = useRef(0), testController = useRef(null);
   const testing = testResult?.state === 'loading';
-  const [result, setResult] = useState(null), [target, setTarget] = useState('zh'), [copyStatus, setCopyStatus] = useState(''), [copyBusy, setCopyBusy] = useState(false);
-  const opener = useRef(null), sending = useRef(false), resultCard = useRef(null);
+
+  const [result, setResult] = useState(null);
+  const [target, setTarget] = useState('zh');
+  const [sourceExpanded, setSourceExpanded] = useState(false);
+  const [copyStatus, setCopyStatus] = useState(''), [copyBusy, setCopyBusy] = useState(false);
+  const [popoverPos, setPopoverPos] = useState(null);
+
+  const [history, setHistory] = useState([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
+  const [expandedHistoryId, setExpandedHistoryId] = useState(null);
+  const [copiedHistoryId, setCopiedHistoryId] = useState(null);
+  const loadedHistoryScope = useRef(null);
+  const copyTimer = useRef(null), historyCopyTimer = useRef(null);
+
+  const opener = useRef(null), sending = useRef(false), resultCard = useRef(null), historyCard = useRef(null);
   const dialog = useRef(null), resultField = useRef(null), settingsVersion = useRef(0), requestVersion = useRef(0), controller = useRef(null), active = useRef(null), mounted = useRef(true), copying = useRef(false);
-  const selectionKey = keyOf(selection), context = useRef({ documentId, page, selectionKey });
-  context.current = { documentId, page, selectionKey };
-  const closeResult = (restoreFocus = false) => { if(restoreFocus) requestAnimationFrame(()=>(window.document.querySelector('.translation-action')||window.document.querySelector('.reader'))?.focus({preventScroll:true})); sending.current = false; ++requestVersion.current; controller.current?.abort(); active.current = null; setResult(null); setCopyStatus(''); };
+  const selectionKey = keyOf(selection), context = useRef({ documentId, documentTitle, page, selectionKey });
+  context.current = { documentId, documentTitle, page, selectionKey };
+
+  const docHistory = useMemo(
+    () => (documentId ? history.filter(item => item.documentId === documentId) : []),
+    [history, documentId],
+  );
+
+  useEffect(() => {
+    if (!libraryId || loadedHistoryScope.current === libraryId) return;
+    loadedHistoryScope.current = libraryId;
+    const stored = readTranslationHistory(window.localStorage, libraryId);
+    setHistory(previous => {
+      let merged = stored;
+      for (let index = previous.length - 1; index >= 0; index--) {
+        merged = recordTranslationHistory(merged, previous[index]);
+      }
+      return merged;
+    });
+  }, [libraryId]);
+
+  useEffect(() => {
+    if (!libraryId || loadedHistoryScope.current !== libraryId) return;
+    saveTranslationHistory(window.localStorage, libraryId, history);
+  }, [libraryId, history]);
+
+  useEffect(() => {
+    setConfirmClearHistory(false);
+    setExpandedHistoryId(null);
+  }, [documentId]);
+
+  useEffect(() => {
+    onHistoryStateChange?.({ open: historyOpen, count: docHistory.length });
+  }, [historyOpen, docHistory.length, onHistoryStateChange]);
+
+  const closeResult = useCallback((restoreFocus = false) => {
+    if (restoreFocus) {
+      requestAnimationFrame(() => (window.document.querySelector('.translation-action') || window.document.querySelector('.reader'))?.focus({ preventScroll: true }));
+    }
+    sending.current = false;
+    ++requestVersion.current;
+    controller.current?.abort();
+    active.current = null;
+    setResult(null);
+    setSourceExpanded(false);
+    setCopyStatus('');
+    setPopoverPos(null);
+  }, []);
+
   const clearTest = () => { ++testVersion.current; testController.current?.abort(); testController.current = null; setTestResult(null); };
   const updateForm = update => { clearTest(); setForm(update); };
   const closeSettings = () => { clearTest(); ++settingsVersion.current; setSettingsOpen(false); setForm(value => ({ ...value, appId: '', apiKey: '' })); setConfirmClear(false); setSettingsBusy(false); onModalChange(false); };
@@ -55,49 +137,212 @@ const Translation = forwardRef(function Translation({ documentId, page, selectio
     opener.current = window.document.activeElement;
     setSettingsOpen(true); onModalChange(true); void loadProfile();
   };
-  const stillCurrent = (version, snapshot) => mounted.current && version === requestVersion.current && context.current.documentId === snapshot.documentId && context.current.page === snapshot.page && (!context.current.selectionKey || context.current.selectionKey === keyOf(snapshot));
-  const performTranslation = async (snapshot, to = target) => {
-    if (sending.current) return;
-    if (!hasConfirmedTranslationProfile(result?.profile) || result?.needsPreview) { void translate(snapshot); return; }
+  const toggleHistory = () => setHistoryOpen(value => !value);
+
+  const stillCurrent = (version, snapshot) => mounted.current
+    && version === requestVersion.current
+    && context.current.documentId === snapshot.documentId
+    && context.current.page === snapshot.page
+    && (!context.current.selectionKey || context.current.selectionKey === keyOf(snapshot));
+
+  const translate = async (snapshot, requestedTo = target) => {
     if (!snapshot?.quote || snapshot.kind === 'region' || snapshot.documentId !== context.current.documentId || snapshot.page !== context.current.page) return;
-    sending.current = true;
-    const frozen = { documentId: snapshot.documentId, page: snapshot.page, quote: snapshot.quote };
+    const to = requestedTo === 'en' ? 'en' : 'zh';
+    const frozen = {
+      documentId: snapshot.documentId,
+      page: snapshot.page,
+      quote: snapshot.quote,
+      rects: Array.isArray(snapshot.rects) ? snapshot.rects : [],
+    };
+    const sameQuote = keyOf(active.current) === keyOf(frozen);
     const version = ++requestVersion.current;
-    controller.current?.abort(); controller.current = new AbortController(); active.current = frozen;
-    setResult(previous => ({ snapshot: frozen, state: 'loading', to, profile: previous?.profile, translation: keyOf(previous?.snapshot) === keyOf(frozen) ? previous.translation : undefined })); setCopyStatus('');
+    controller.current?.abort();
+    const abort = new AbortController();
+    controller.current = abort;
+    active.current = frozen;
+    sending.current = true;
+    setCopyStatus('');
+    setSourceExpanded(false);
+    setResult(previous => ({
+      snapshot: frozen,
+      state: 'loading',
+      to,
+      profile: previous?.profile,
+      translation: keyOf(previous?.snapshot) === keyOf(frozen) ? previous.translation : undefined,
+    }));
     try {
-      const data = await api('/translation', { method: 'POST', body: JSON.stringify({ text: frozen.quote, from: 'auto', to, expectedRevision: result.profile.revision }), signal: controller.current.signal });
+      const settingsData = await api('/translation/settings', { signal: abort.signal });
       if (!stillCurrent(version, frozen)) return;
-      setSettings(previous => previous?.provider === data.settings.provider ? data.settings : previous); setActiveProvider(data.settings.activeProvider); setResult({ snapshot: frozen, state: 'ready', to, profile: result?.profile, translation: data.translation });
+      const profile = settingsData.settings;
+      setActiveProvider(profile.activeProvider);
+      if (!hasConfirmedTranslationProfile(profile)) {
+        setResult(previous => ({
+          snapshot: frozen,
+          state: 'unconfigured',
+          to,
+          profile,
+          translation: previous?.translation,
+        }));
+        return;
+      }
+      setResult(previous => ({
+        snapshot: frozen,
+        state: 'loading',
+        to,
+        profile,
+        translation: previous?.translation,
+      }));
+      const data = await api('/translation', {
+        method: 'POST',
+        body: JSON.stringify({ text: frozen.quote, from: 'auto', to, expectedRevision: profile.revision }),
+        signal: abort.signal,
+      });
+      if (!stillCurrent(version, frozen)) return;
+      setSettings(previous => previous?.provider === data.settings.provider ? data.settings : previous);
+      setActiveProvider(data.settings.activeProvider);
+      setResult({
+        snapshot: frozen,
+        state: 'ready',
+        to,
+        profile: data.settings,
+        translation: data.translation,
+      });
+      setHistory(previous => recordTranslationHistory(previous, {
+        id: `${frozen.documentId}:${frozen.page}:${to}:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`,
+        documentId: frozen.documentId,
+        documentTitle: context.current.documentTitle || '',
+        page: frozen.page,
+        quote: frozen.quote,
+        translatedText: data.translation.translatedText,
+        from: data.translation.from || 'auto',
+        to,
+        provider: data.translation.provider || profile.provider,
+        cached: Boolean(data.translation.cached),
+        createdAt: Date.now(),
+      }));
     } catch (error) {
-      if (error.name !== 'AbortError' && stillCurrent(version, frozen)) setResult(previous => ({ snapshot: frozen, state: 'error', to, error: error.message, needsPreview: error.status === 409, profile: previous?.profile, translation: previous?.translation }));
-    } finally { if (version === requestVersion.current) sending.current = false; }
+      if (error.name !== 'AbortError' && stillCurrent(version, frozen)) {
+        setSourceExpanded(true);
+        setResult(previous => ({
+          snapshot: frozen,
+          state: 'error',
+          to,
+          error: error.message,
+          profile: previous?.profile,
+          translation: previous?.translation,
+        }));
+      }
+    } finally {
+      if (version === requestVersion.current) sending.current = false;
+    }
   };
-  const translate = async snapshot => {
-    if (!snapshot?.quote || snapshot.kind === 'region' || snapshot.documentId !== context.current.documentId || snapshot.page !== context.current.page) return;
-    const frozen = { documentId: snapshot.documentId, page: snapshot.page, quote: snapshot.quote };
-    const version = ++requestVersion.current; controller.current?.abort(); controller.current = new AbortController(); active.current = frozen;
-    sending.current = false; setResult(previous => ({ snapshot: frozen, state: 'preview', to: target, translation: keyOf(previous?.snapshot) === keyOf(frozen) ? previous.translation : undefined }));
-    try {
-      const data = await api('/translation/settings', { signal: controller.current.signal });
-      if (stillCurrent(version, frozen)) setResult(previous => ({ snapshot: frozen, state: 'preview', to: target, profile: data.settings, translation: previous?.translation }));
-    } catch (error) { if (error.name !== 'AbortError' && stillCurrent(version, frozen)) setResult(previous => ({ snapshot: frozen, state: 'error', to: target, error: error.message, translation: previous?.translation })); }
-  };
-  useImperativeHandle(ref, () => ({ openSettings, translate, closeResult }));
-  const resultVisible = Boolean(result);
-  useEffect(()=>{onResultChange?.(resultVisible);if(resultVisible)resultCard.current?.focus({preventScroll:true});},[resultVisible,onResultChange]);
+
+  useImperativeHandle(ref, () => ({ openSettings, translate, closeResult, toggleHistory }));
+
+  const resultVisible = Boolean(result && result.snapshot.documentId === documentId && result.snapshot.page === page);
+  useEffect(() => {
+    onResultChange?.(resultVisible);
+    if (resultVisible) resultCard.current?.focus({ preventScroll: true });
+  }, [resultVisible, onResultChange]);
+
+  useEffect(() => {
+    if (historyOpen) historyCard.current?.focus({ preventScroll: true });
+  }, [historyOpen]);
+
+  useEffect(() => {
+    if (resultVisible && result?.snapshot?.rects?.length) {
+      onAnchorChange?.({ documentId: result.snapshot.documentId, page: result.snapshot.page, rects: result.snapshot.rects });
+    } else {
+      onAnchorChange?.(null);
+    }
+    return () => onAnchorChange?.(null);
+  }, [resultVisible, result?.snapshot, onAnchorChange]);
+
   useEffect(() => {
     const snapshot = active.current;
-    // Controls in this card may clear the browser's DOM selection. A new PDF
+    // Controls in this popover may clear the browser's DOM selection. A new PDF
     // selection, page, or book invalidates the snapshot; reading the result does not.
     if (snapshot && (documentId !== snapshot.documentId || page !== snapshot.page || (selectionKey && selectionKey !== keyOf(snapshot)))) closeResult();
-  }, [documentId, page, selectionKey]);
+  }, [documentId, page, selectionKey, closeResult]);
+
+  // Dismiss inline popover when clicking directly on the PDF surface outside the popover.
+  useEffect(() => {
+    if (!resultVisible || settingsOpen) return;
+    const dismiss = event => {
+      if (event.target.closest?.('.translation-card, .translation-history-window, .translation-history-pill, .translation-dialog, .selection-bar')) return;
+      if (event.target.closest?.('.pdf-scroll')) closeResult(false);
+    };
+    window.document.addEventListener('pointerdown', dismiss);
+    return () => window.document.removeEventListener('pointerdown', dismiss);
+  }, [resultVisible, settingsOpen, closeResult]);
+
+  const computePopover = useCallback(() => {
+    const snapshot = active.current;
+    if (!snapshot) return;
+    const paper = window.document.querySelector(`.reader .pdf-paper[data-page="${snapshot.page}"]`);
+    const scroller = window.document.querySelector('.reader .pdf-scroll');
+    const anchorRect = selectionAnchorBox(paper?.getBoundingClientRect(), snapshot.rects);
+    const containerRect = scroller?.getBoundingClientRect() || null;
+    const cardHeight = resultCard.current?.offsetHeight || 136;
+    const next = computeTranslationPopoverPosition({
+      anchorRect,
+      containerRect,
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+      cardHeight,
+      quoteLength: snapshot.quote.length,
+    });
+    setPopoverPos(previous => (
+      previous && previous.left === next.left && previous.top === next.top
+      && previous.width === next.width && previous.maxHeight === next.maxHeight
+      && previous.placement === next.placement && previous.arrowLeft === next.arrowLeft
+        ? previous
+        : next
+    ));
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!resultVisible) return;
+    computePopover();
+  }, [resultVisible, result?.state, result?.translation?.translatedText, result?.error, sourceExpanded, computePopover]);
+
+  useEffect(() => {
+    if (!resultVisible) return;
+    let frame = 0;
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => { frame = 0; computePopover(); });
+    };
+    const scroller = window.document.querySelector('.reader .pdf-scroll');
+    scroller?.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', computePopover);
+    const cardObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
+    if (cardObserver && resultCard.current) cardObserver.observe(resultCard.current);
+    if (cardObserver && scroller) cardObserver.observe(scroller);
+    return () => {
+      cancelAnimationFrame(frame);
+      scroller?.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', computePopover);
+      cardObserver?.disconnect();
+    };
+  }, [resultVisible, computePopover]);
+
   useEffect(() => {
     if (!settingsOpen) return;
     dialog.current?.showModal();
     return () => { if (opener.current?.isConnected) opener.current.focus({ preventScroll: true }); };
   }, [settingsOpen]);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; ++requestVersion.current; ++settingsVersion.current; controller.current?.abort(); ++testVersion.current; testController.current?.abort(); }; }, []);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      ++requestVersion.current; ++settingsVersion.current;
+      controller.current?.abort();
+      ++testVersion.current; testController.current?.abort();
+      clearTimeout(copyTimer.current); clearTimeout(historyCopyTimer.current);
+    };
+  }, []);
+
   const candidateBody = () => {
     const monthlyLimit = Number(form.monthlyLimit);
     if (!form.monthlyLimit.trim() || !Number.isSafeInteger(monthlyLimit) || monthlyLimit < 0 || monthlyLimit > limitFor(form)) throw new Error('请输入允许范围内的整数上限，0 表示暂停发送。');
@@ -156,15 +401,185 @@ const Translation = forwardRef(function Translation({ documentId, page, selectio
     if (copying.current || result?.state !== 'ready') return;
     const version = requestVersion.current, text = result.translation.translatedText;
     copying.current = true; setCopyBusy(true); setCopyStatus('');
-    try { await navigator.clipboard.writeText(text); if (version === requestVersion.current && mounted.current) setCopyStatus('译文已复制。'); }
-    catch { if (version === requestVersion.current && mounted.current) { resultField.current?.focus(); resultField.current?.select(); setCopyStatus('复制未完成，已选中译文，请手动复制。'); } }
-    finally { copying.current = false; if (mounted.current) setCopyBusy(false); }
+    try {
+      await navigator.clipboard.writeText(text);
+      if (version === requestVersion.current && mounted.current) {
+        setCopyStatus('已复制');
+        clearTimeout(copyTimer.current);
+        copyTimer.current = setTimeout(() => { if (mounted.current) setCopyStatus(''); }, 2200);
+      }
+    } catch {
+      if (version === requestVersion.current && mounted.current) {
+        const node = resultField.current;
+        if (node) {
+          node.focus();
+          const range = window.document.createRange();
+          range.selectNodeContents(node);
+          const sel = window.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+        }
+        setCopyStatus('已选中译文，请手动复制');
+      }
+    } finally { copying.current = false; if (mounted.current) setCopyBusy(false); }
   };
+
+  const copyHistoryItem = async item => {
+    try {
+      await navigator.clipboard.writeText(item.translatedText);
+      if (!mounted.current) return;
+      setCopiedHistoryId(item.id);
+      clearTimeout(historyCopyTimer.current);
+      historyCopyTimer.current = setTimeout(() => { if (mounted.current) setCopiedHistoryId(null); }, 1800);
+    } catch {
+      // Ignore clipboard failures silently in background list.
+    }
+  };
+
+  const changeTarget = nextTarget => {
+    setTarget(nextTarget);
+    if (result && result.state !== 'loading' && result.state !== 'unconfigured' && result.to !== nextTarget) {
+      void translate(result.snapshot, nextTarget);
+    }
+  };
+
+  const providerId = result?.profile?.provider || result?.translation?.provider || activeProvider;
+  const providerLabel = PROVIDERS[providerId] || '翻译服务';
+  const showSource = sourceExpanded;
+
+  const inlineStyle = popoverPos ? {
+    '--popover-left': `${popoverPos.left}px`,
+    '--popover-width': `${popoverPos.width}px`,
+    top: `${popoverPos.top}px`,
+    maxHeight: `${popoverPos.maxHeight}px`,
+    '--arrow-left': popoverPos.arrowLeft !== null ? `${popoverPos.arrowLeft}px` : undefined,
+  } : undefined;
+
+  const historyDock = documentId ? (
+    <div className={`translation-history-dock ${historyOpen ? 'is-open' : ''}`}>
+      {!historyOpen ? (
+        docHistory.length > 0 && (
+          <button
+            type="button"
+            className="translation-history-pill"
+            aria-label={`展开翻译历史（${docHistory.length} 条）`}
+            aria-expanded="false"
+            onClick={() => setHistoryOpen(true)}
+          >
+            <History size={13} />
+            <span>译文历史</span>
+            <span className="translation-history-count">{docHistory.length}</span>
+          </button>
+        )
+      ) : (
+        <aside
+          ref={historyCard}
+          tabIndex={-1}
+          className="translation-history-window"
+          role="region"
+          aria-label="翻译历史"
+          onKeyDown={event => {
+            if (event.key === 'Escape' && !settingsOpen) {
+              event.preventDefault();
+              event.stopPropagation();
+              setHistoryOpen(false);
+            }
+          }}
+        >
+          <div className="translation-history-header">
+            <div className="translation-history-title">
+              <History size={13} />
+              <span>翻译历史</span>
+              <span className="translation-history-count">{docHistory.length}</span>
+            </div>
+            <div className="translation-history-header-actions">
+              {docHistory.length > 0 && (
+                confirmClearHistory ? (
+                  <span className="translation-history-clear-confirm">
+                    <button
+                      type="button"
+                      className="translation-mini-btn danger"
+                      onClick={() => {
+                        setHistory(previous => clearTranslationHistoryForDocument(previous, documentId));
+                        setConfirmClearHistory(false);
+                      }}
+                    >确认清空</button>
+                    <button type="button" className="translation-mini-btn" onClick={() => setConfirmClearHistory(false)}>取消</button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    className="translation-mini-btn"
+                    aria-label="清空翻译历史"
+                    title="清空本篇翻译历史"
+                    onClick={() => setConfirmClearHistory(true)}
+                  >清空</button>
+                )
+              )}
+              <button
+                type="button"
+                className="icon-button small"
+                aria-label="收起翻译历史"
+                title="收起翻译历史（Esc）"
+                onClick={() => setHistoryOpen(false)}
+              ><X size={14} /></button>
+            </div>
+          </div>
+          <div className="translation-history-list">
+            {docHistory.length === 0 ? (
+              <p className="translation-history-empty">划词后点「翻译」，译文会自动记录在这里。</p>
+            ) : docHistory.map(item => {
+              const expanded = expandedHistoryId === item.id;
+              return (
+                <article key={item.id} className={`translation-history-item ${expanded ? 'is-expanded' : ''}`}>
+                  <div className="translation-history-meta">
+                    <button
+                      type="button"
+                      className="translation-history-page"
+                      title={`跳转到第 ${item.page} 页`}
+                      onClick={() => onJumpPage?.(item.page)}
+                    >P.{item.page}</button>
+                    <span className="translation-history-tag">{item.to === 'en' ? '→EN' : '→中'}</span>
+                    {item.provider && <span className="translation-history-provider">{PROVIDER_SHORT[item.provider] || item.provider}</span>}
+                    <div className="translation-history-item-actions">
+                      <button
+                        type="button"
+                        className="icon-button small"
+                        aria-label="复制历史译文"
+                        title="复制译文"
+                        onClick={() => void copyHistoryItem(item)}
+                      >{copiedHistoryId === item.id ? <Check size={12} /> : <Copy size={12} />}</button>
+                      <button
+                        type="button"
+                        className="icon-button small"
+                        aria-label="删除历史记录"
+                        title="删除该条记录"
+                        onClick={() => setHistory(previous => removeTranslationHistoryItem(previous, item.id))}
+                      ><Trash2 size={12} /></button>
+                    </div>
+                  </div>
+                  <div
+                    className="translation-history-content"
+                    onClick={() => setExpandedHistoryId(value => value === item.id ? null : item.id)}
+                    title={expanded ? '点击收起' : '点击展开全文'}
+                  >
+                    <p className="translation-history-quote">{item.quote}</p>
+                    <p className="translation-history-translated">{item.translatedText}</p>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </aside>
+      )}
+    </div>
+  ) : null;
+
   return <>
     {settingsOpen && <dialog ref={dialog} className="translation-dialog" aria-label="翻译设置" aria-modal="true" onKeyDown={event => { if (event.key !== 'Tab') return; const controls = [...event.currentTarget.querySelectorAll('button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled)')]; const first = controls[0], last = controls.at(-1); if (event.shiftKey && window.document.activeElement === first) { event.preventDefault(); last?.focus(); } else if (!event.shiftKey && window.document.activeElement === last) { event.preventDefault(); first?.focus(); } }} onCancel={event => { event.preventDefault(); closeSettings(); }}>
       <form onSubmit={saveSettings}>
         <div className="translation-heading"><h2><Languages size={19}/> 翻译设置</h2><button type="button" className="icon-button" aria-label="关闭翻译设置" onClick={closeSettings}><X size={19}/></button></div>
-        <p className="translation-intro">使用你自己的翻译 API。只有确认发送选文时，预览中的文字才发送给当前启用的服务，无需 Codex，也不会自动写入笔记。</p>
+        <p className="translation-intro">使用你自己的翻译 API。只有你点击「翻译」时，选中的文字才发送给当前启用的服务，无需 Codex，也不会自动写入笔记。</p>
         <label>翻译服务<select autoFocus aria-label="翻译服务" value={form.provider} disabled={settingsBusy} onChange={event => void loadProfile(event.target.value)}>{Object.entries(PROVIDERS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
         <p className="translation-help">当前启用：{PROVIDERS[activeProvider] || '尚未配置'}。保存设置后启用所选服务；查看其他服务不会切换正在使用的配置。</p>
         {form.provider === 'baidu' && <a className="translation-provider-link" href="https://fanyi-api.baidu.com/access/0/1" target="_blank" rel="noopener noreferrer">百度翻译开放平台 <ExternalLink size={13}/></a>}
@@ -190,15 +605,138 @@ const Translation = forwardRef(function Translation({ documentId, page, selectio
         <div className="translation-actions translation-settings-actions"><button type="button" className="text-button danger" disabled={!settings?.configured || settingsBusy || testing} onClick={() => setConfirmClear(true)}>清除已存密钥</button><div className="translation-settings-submit"><button type="button" className="secondary-button" disabled={settingsBusy || testing} onClick={testTranslation}>{testing ? <LoaderCircle size={15} className="spin"/> : null} 测试翻译</button><button className="primary-button" disabled={settingsBusy || testing}>{settingsBusy ? <LoaderCircle size={15} className="spin"/> : null} 保存翻译设置</button></div></div>
       </form>
     </dialog>}
-    {result && result.snapshot.documentId === documentId && result.snapshot.page === page && <section ref={resultCard} tabIndex={-1} className="translation-card" role="region" aria-label="选文翻译" aria-describedby="translation-scope-help" onKeyDown={event=>{if(event.key==='Escape'&&!settingsOpen){event.preventDefault();event.stopPropagation();closeResult(true);}}}>
-      <div className="translation-heading"><h2><Languages size={17}/> 选文翻译 <small>第 {result.snapshot.page} 页</small></h2><button className="icon-button" aria-label="关闭翻译结果" title="关闭翻译结果（Esc）" onClick={()=>closeResult(true)}><X size={18}/></button></div>
-      <p id="translation-scope-help" className="translation-help">{PROVIDERS[result.profile?.provider || result.translation?.provider] || '正在读取翻译服务'}{result.profile?.endpoint ? `（${result.profile.endpoint}）` : ''} · 可划选词句或手动选中一段。确认后仅发送下方选文，不自动发送相邻段落或笔记；真实调用可能计费。</p>
-      <label className="translation-target">翻译为<select aria-label="翻译目标语言" disabled={result.state === 'loading'} value={target} onChange={event => setTarget(event.target.value)}><option value="zh">中文</option><option value="en">English</option></select></label>
-      {result.state !== 'preview' && result.to !== target && <button className="primary-button" disabled={result.state === 'loading'} onClick={() => performTranslation(result.snapshot, target)}>确认重新翻译选文</button>}
-      {result.state !== 'ready' && result.translation && <label>上一版译文（新译文完成前保留）<textarea aria-label="上一版译文" readOnly value={result.translation.translatedText}/></label>}
-      <label>原文<textarea aria-label="翻译原文" readOnly value={result.snapshot.quote}/></label>
-      {result.state === 'preview' ? <><button className="primary-button" disabled={!hasConfirmedTranslationProfile(result.profile)} onClick={() => performTranslation(result.snapshot, target)}>确认发送选文</button>{result.profile && !result.profile.configured && <><p role="alert" className="translation-error">请先配置翻译服务，再重新打开选文预览。</p><button className="text-button" onClick={openSettings}>检查翻译设置</button></>}</> : result.state === 'loading' ? <p className="translation-status" role="status"><LoaderCircle size={15} className="spin"/> 正在翻译…</p> : result.state === 'error' ? <div><p className="translation-error" role="alert">{result.error}</p><div className="translation-actions"><button className="text-button" onClick={openSettings}>检查翻译设置</button><button className="primary-button" onClick={() => translate(result.snapshot)}>重试翻译</button></div></div> : <><label>译文（{result.to === 'zh' ? '中文' : 'English'}）<textarea ref={resultField} aria-label="译文" readOnly value={result.translation.translatedText}/></label><div className="translation-actions"><span className="translation-help">{result.translation.cached ? '使用本机缓存' : `本次 ${result.translation.characters.toLocaleString()} 字符`}</span><button className="text-button" disabled={copyBusy} onClick={copyResult}><Copy size={13}/> 复制译文</button></div>{copyStatus && <p className="translation-status" role="status">{copyStatus}</p>}</>}
-    </section>}
+
+    {resultVisible && (
+      <section
+        ref={resultCard}
+        tabIndex={-1}
+        className={`translation-card translation-inline-popover ${popoverPos?.arrowLeft !== null && popoverPos?.arrowLeft !== undefined ? 'has-arrow' : ''}`}
+        data-placement={popoverPos?.placement || 'fallback'}
+        style={inlineStyle}
+        role="region"
+        aria-label="选文翻译"
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !settingsOpen) {
+            event.preventDefault();
+            event.stopPropagation();
+            closeResult(true);
+          }
+        }}
+      >
+        <div className="translation-popover-bar">
+          <div className="translation-popover-left">
+            <select
+              className="translation-inline-select"
+              aria-label="翻译目标语言"
+              disabled={result.state === 'loading'}
+              value={target}
+              onChange={event => changeTarget(event.target.value)}
+            >
+              <option value="zh">中文</option>
+              <option value="en">English</option>
+            </select>
+            <span className="translation-popover-meta" title={result.profile?.endpoint ? `${providerLabel}（${result.profile.endpoint}）` : providerLabel}>
+              {providerLabel}
+              {result.state === 'ready' && (result.translation.cached ? ' · 缓存' : ` · ${result.translation.characters}字`)}
+            </span>
+          </div>
+          <div className="translation-popover-controls">
+            <button
+              type="button"
+              className={`translation-mini-btn ${showSource ? 'active' : ''}`}
+              aria-expanded={showSource}
+              aria-label={showSource ? '收起原文' : '查看原文'}
+              title={showSource ? '收起原文' : '查看原文'}
+              onClick={() => setSourceExpanded(value => !value)}
+            >原文 {showSource ? <ChevronUp size={11} /> : <ChevronDown size={11} />}</button>
+            {result.state === 'ready' && (
+              <button
+                type="button"
+                className="icon-button small"
+                aria-label="复制译文"
+                title={copyStatus || '复制译文'}
+                disabled={copyBusy}
+                onClick={() => void copyResult()}
+              >{copyStatus === '已复制' ? <Check size={13} /> : <Copy size={13} />}</button>
+            )}
+            <button
+              type="button"
+              className={`icon-button small translation-popover-history-btn ${historyOpen ? 'active' : ''}`}
+              aria-label={historyOpen ? '收起历史窗口' : '查看翻译历史'}
+              aria-pressed={historyOpen}
+              title={historyOpen ? '收起翻译历史' : '查看翻译历史'}
+              onClick={() => setHistoryOpen(value => !value)}
+            >
+              <History size={13} />
+              {docHistory.length > 0 && <span className="translation-tiny-badge">{docHistory.length}</span>}
+            </button>
+            <button
+              type="button"
+              className="icon-button small"
+              aria-label="关闭翻译结果"
+              title="关闭翻译结果（Esc）"
+              onClick={() => closeResult(true)}
+            ><X size={14} /></button>
+          </div>
+        </div>
+
+        <div className="translation-popover-body">
+          {result.state === 'loading' && (
+            <p className="translation-inline-status" role="status"><LoaderCircle size={14} className="spin" /> 正在翻译…</p>
+          )}
+
+          {result.state === 'unconfigured' && (
+            <div className="translation-inline-alert-wrap">
+              <p role="alert" className="translation-error">请先配置翻译服务，再使用划词翻译。</p>
+              <div className="translation-inline-actions">
+                <button type="button" className="primary-button translation-compact-btn" onClick={openSettings}><Settings2 size={13} /> 打开翻译设置</button>
+                <button type="button" className="text-button" onClick={() => void translate(result.snapshot, target)}><RotateCcw size={12} /> 重试翻译</button>
+              </div>
+            </div>
+          )}
+
+          {result.state === 'error' && (
+            <div className="translation-inline-alert-wrap">
+              <p className="translation-error" role="alert">{result.error}</p>
+              <div className="translation-inline-actions">
+                <button type="button" className="primary-button translation-compact-btn" onClick={() => void translate(result.snapshot, target)}><RotateCcw size={12} /> 重试翻译</button>
+                <button type="button" className="text-button" onClick={openSettings}>检查翻译设置</button>
+              </div>
+            </div>
+          )}
+
+          {result.state === 'ready' && (
+            <div
+              ref={resultField}
+              className="translation-inline-output"
+              aria-label="译文"
+              tabIndex={0}
+            >{result.translation.translatedText}</div>
+          )}
+
+          {result.state !== 'ready' && result.translation && (
+            <div className="translation-previous-wrap">
+              <span className="translation-sublabel">上一版译文（新译文完成前保留）</span>
+              <div className="translation-inline-output is-previous" aria-label="上一版译文">{result.translation.translatedText}</div>
+            </div>
+          )}
+
+          {showSource && (
+            <div className="translation-source-wrap">
+              <span className="translation-sublabel">原文 · 第 {result.snapshot.page} 页</span>
+              <div className="translation-inline-source" aria-label="翻译原文">{result.snapshot.quote}</div>
+            </div>
+          )}
+
+          {copyStatus && <p className="translation-inline-copy-status" role="status">{copyStatus}</p>}
+          {result.state === 'ready' && result.profile?.endpoint && (
+            <p className="translation-inline-foot" title={result.profile.endpoint}>{result.profile.endpoint}</p>
+          )}
+        </div>
+      </section>
+    )}
+
+    {historyDock && (overlaySlot ? createPortal(historyDock, overlaySlot) : historyDock)}
   </>;
 });
 export default Translation;

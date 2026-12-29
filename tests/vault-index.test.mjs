@@ -191,3 +191,63 @@ test('unchanged document tokens still reject a removed folder and cannot save cl
   assert.deepEqual(await readFile(record.notePath),saved);
   assert.equal(h.store.readDocument(record.document.id).document.folder_id,folderId);
 });
+
+test('scoped reads wait for a running parse and revalidate the note, library and directory', async t => {
+  const h = await fixture(t);
+  const a = await h.createRecord();
+  const id = a.document.id;
+  const entered = deferred(), release = deferred();
+  let scans = 0, pause = false, epoch = 0;
+  const index = h.indexFor({
+    readAll(options) { scans++; return h.store.readAll(options); },
+    directoryIdentity: () => h.store.directoryIdentity() + '/' + epoch,
+  }, async () => {
+    if (pause) { entered.resolve(); await release.promise; }
+    return {pages:['first','second']};
+  });
+  await index.initialize();
+  scans = 0;
+  await index.refreshDocument(id);
+  assert.equal(scans, 0);
+  await h.createRecord('B', Buffer.concat([sample, Buffer.from('\n% new')]));
+  pause = true;
+  const full = index.refresh();
+  await entered.promise;
+  let finished = false;
+  const pulse = index.refreshDocument(id).then(() => { finished = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(finished, false);
+  h.store.writeDocument({...a, document:{...a.document,notes_zh:'updated during parse'}},a.token);
+  release.resolve();
+  await Promise.all([full,pulse]);
+  assert.equal(index.snapshot(id).document.notes_zh,'updated during parse');
+  assert.equal(scans,2,'wait for the in-progress full refresh without starting another scan');
+  scans = 0; epoch++;
+  await index.refreshDocument(id);
+  assert.equal(scans,2,'a replaced directory is rechecked even with matching note bytes');
+  const library = h.store.readLibrary();
+  h.store.writeLibrary({...library.state,theme:'sand'}, library.token);
+  await index.refreshDocument(id);
+  assert.equal(scans,4,'Library.md change triggers a complete validation');
+  assert.equal(h.db.prepare('SELECT theme FROM library_preferences WHERE id=1').get().theme,'sand');
+});
+
+test('an external edit racing a scoped position write is never overwritten by that write', async t => {
+  const h = await fixture(t), a = await h.createRecord(), id = a.document.id;
+  let conflict = false;
+  const index = h.indexFor({
+    writeDocument(record, token) {
+      if (conflict) h.store.writeDocument({...a, document:{...a.document,notes_zh:'written elsewhere'}},a.token);
+      return h.store.writeDocument(record, token);
+    },
+  });
+  await index.initialize();
+  conflict = true;
+  await assert.rejects(index.positionTransaction(id, () => {
+    h.db.prepare('UPDATE documents SET last_page=2 WHERE id=?').run(id);
+  }), error => error.code === 'VAULT_FILE_CONFLICT');
+  assert.equal(index.snapshot(id).document.last_page,1);
+  assert.equal(h.store.readDocument(id).document.notes_zh,'written elsewhere');
+  await index.refreshDocument(id);
+  assert.equal(index.snapshot(id).document.notes_zh,'written elsewhere');
+});

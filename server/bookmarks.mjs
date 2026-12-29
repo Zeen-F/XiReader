@@ -88,7 +88,7 @@ export function migrateBookmarks(db) {
   `);
 }
 
-export function registerBookmarksApi({ app, db, documentOr404, transaction, HttpError, objectBody, uuidValue, pageValue }) {
+export function registerBookmarksApi({ app, reader, readingDocument, db, documentOr404, transaction, HttpError, objectBody, uuidValue, pageValue }) {
   const serialize = row => ({ id: row.id, documentId: row.document_id, page: row.page, title: row.title,
     createdAt: row.created_at, updatedAt: row.updated_at });
   const titleValue = value => {
@@ -109,8 +109,8 @@ export function registerBookmarksApi({ app, db, documentOr404, transaction, Http
     if (row && row.document_id !== documentId) throw new HttpError(404, '没有找到这篇文献中的页面书签。');
   };
   const conflict = () => { throw new HttpError(409, '页面书签已在其他窗口更新，请刷新书签后重试；本次操作未覆盖新内容。'); };
-  app.get('/api/documents/:id/bookmarks', (req, res) => {
-    const id = uuidValue(req.params.id, '文献'); documentOr404(id);
+  reader.get('/api/documents/:id/bookmarks', async (req, res) => {
+    const id = uuidValue(req.params.id, '文献'); await readingDocument(id);
     res.json({ bookmarks: db.prepare('SELECT * FROM bookmarks WHERE document_id = ? ORDER BY page, id').all(id).map(serialize) });
   });
   app.post('/api/documents/:id/bookmarks', (req, res) => {

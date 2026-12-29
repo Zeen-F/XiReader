@@ -409,6 +409,7 @@ async function main() {
     const ordinaryRestart = await request(library.base, `/documents/${ordinary.id}`);
     assert.equal(ordinaryRestart.document.notesZh, ordinaryNotes); assert.deepEqual(ordinaryRestart.annotations, ordinarySnapshot.annotations);
     page = await libraryBrowser.context.newPage(); await page.goto(library.base); await documentButton(page, ordinary.id).click();
+    await page.locator('.note-modes').getByRole('button', { name: '编辑' }).click();
     await expect(page.getByRole('textbox', { name: '笔记', exact: true })).toHaveValue(ordinaryNotes); await rendered(page);
     await flush(page); await page.close(); await stop(library.child); assert.deepEqual(libraryBrowser.errors, []);
     await libraryBrowser.context.close(); assert.equal(sha256(await readFile(demoPath)), sha256(demo));
@@ -478,6 +479,7 @@ async function main() {
     assert.deepEqual((await request(vault.base, `/documents/${source.id}/bookmarks`)).bookmarks, [bookmark]);
     assert.equal((await request(vault.base, `/documents/${copied.id}`)).document.notesZh, copiedNotes);
     page = await vaultBrowser.context.newPage(); await page.goto(vault.base); await expandSourceFolders(); await documentButton(page, source.id).click();
+    await page.locator('.note-modes').getByRole('button', { name: '编辑' }).click();
     await expect(page.getByRole('textbox', { name: '笔记', exact: true })).toHaveValue(sourceNotes);
     await goto(page, 1); await openBookmarks(page);
     await page.getByRole('button', { name: '书签：回看工作条件，PDF 第 2 页', exact: true }).click();

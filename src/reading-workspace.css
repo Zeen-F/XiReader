@@ -40,8 +40,11 @@
 .reading-first-workspace .notes-field textarea { font-size: 14px; line-height: 1.9; padding: 14px; min-height: 240px; }
 .reading-first-workspace .notes-field .word-count { font-size: 11px; }
 .reading-first-workspace .annotation-card { border: 1px solid var(--line); border-left: 3px solid #d4bf76; padding: 14px; border-radius: 6px; background: var(--field); margin-bottom: 12px; }
-.reading-first-workspace .annotation-card.border-green { border-left-color: #8eaf83; }
-.reading-first-workspace .annotation-card.border-pink { border-left-color: #d6a0aa; }
+.reading-first-workspace .annotation-card.border-green { border-left-color: var(--hl-green-solid, #8eaf83); }
+.reading-first-workspace .annotation-card.border-blue { border-left-color: var(--hl-blue-solid, #5b97d6); }
+.reading-first-workspace .annotation-card.border-purple { border-left-color: var(--hl-purple-solid, #9b73d4); }
+.reading-first-workspace .annotation-card.border-orange { border-left-color: var(--hl-orange-solid, #df8840); }
+.reading-first-workspace .annotation-card.border-pink { border-left-color: var(--hl-pink-solid, #d6a0aa); }
 .reading-first-workspace .annotation-card blockquote { color: var(--ink); font: 13px/1.8 Georgia,'Songti SC',serif; }
 .reading-first-workspace .annotation-comment { color: var(--muted-strong); font-size: 13px; line-height: 1.8; }
 .reading-first-workspace .annotation-edit textarea { color: var(--ink); background: var(--field); font-size: 13px; padding: 10px; }

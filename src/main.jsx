@@ -6,5 +6,6 @@ import './style.css';
 import './reading-workspace.css';
 import './themes.css';
 import './v2-layout.css';
+import './notebook.css';
 
 createRoot(document.getElementById('root')).render(<App />);

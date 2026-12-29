@@ -1,0 +1,220 @@
+/* ==================== UNIFIED 44px SINGLE-ROW TOPBAR ==================== */
+.workspace-header.v2-unified-topbar {
+  height: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  overflow: visible;
+  position: relative;
+  z-index: 20;
+}
+
+.v2-topbar-left {
+  flex: 1 1 110px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.workspace-header .header-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.workspace-header .eyebrow {
+  display: none;
+}
+
+.workspace-header .header-title h1 {
+  font-size: 12.5px;
+  font-weight: 600;
+  margin: 0;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.v2-topbar-center {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.v2-topbar-center:empty {
+  display: none;
+}
+
+.reader-toolbar.v2-inline-reader-toolbar {
+  height: 42px !important;
+  min-height: 42px !important;
+  padding: 0 !important;
+  border-bottom: none !important;
+  background: var(--bg) !important;
+  display: flex;
+  align-items: center;
+  gap: 5px !important;
+  flex-wrap: nowrap;
+  position: relative;
+}
+
+.reader-toolbar.v2-inline-reader-toolbar .reader-navigation,
+.reader-toolbar.v2-inline-reader-toolbar .reader-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+
+.reader-toolbar.v2-inline-reader-toolbar .reader-display-settings {
+  top: calc(100% + 4px);
+  right: 0;
+  left: auto;
+  z-index: 60;
+}
+
+.workspace-header .header-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.workspace-header .v2-compact-btn {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+}
+
+.workspace-header .v2-compact-btn:hover {
+  background: var(--hover);
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+.workspace-header .icon-button {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.workspace-header .icon-button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.workspace-header .local-pill {
+  display: none;
+}
+
+/* Inline Codex Shared Context Status Pill inside Unified Topbar (zero extra row!) */
+.workspace-status-row.v2-inline-status {
+  padding: 0 !important;
+  min-height: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.workspace-status-row.v2-inline-status .codex-status {
+  height: 22px;
+  padding: 0 5px 0 7px;
+  font-size: 10.5px;
+  border-radius: 99px;
+  background: var(--subtle);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.workspace-status-row.v2-inline-status .codex-status[data-shared="true"] {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--accent);
+}
+
+.v2-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: #2d9d78;
+  flex-shrink: 0;
+}
+
+.workspace-status-row.v2-inline-status .icon-button.small {
+  width: 16px;
+  height: 16px;
+}
+
+/* Compact Codex Session Bar & Connection Card */
+.codex-chat-heading.v2-codex-bar {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.codex-chat-heading.v2-codex-bar select {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.codex-chat-heading.v2-codex-bar .v2-new-chat-btn {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.codex-chat-heading.v2-codex-bar .v2-new-chat-btn:hover {
+  background: var(--hover);
+  border-color: var(--line-strong);
+}
+
+.codex-chat .codex-connection {
+  margin: 8px 10px 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+

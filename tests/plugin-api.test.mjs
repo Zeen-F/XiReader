@@ -369,3 +369,57 @@ test('confirmed reader evidence is library/hash bound, preserves exact selection
   assert.equal((await app.request(url, sessionBody(doc, { expectedLibraryId: libraryId }))).status, 200, 'Stopping shared context does not require a readable PDF');
   assert.equal((await app.get(`/api/reader-context?sessionId=${sessionId}`)).evidence, null);
 });
+
+test('a heartbeat waiting for projection cannot supersede a later page, DELETE or expiry', async t => {
+  const { registerPluginApi } = await import('../server/plugin-api.mjs');
+  const routes = new Map();
+  const router = Object.fromEntries(['get','post','delete'].map(method => [
+    method, (url,handler) => routes.set(method + ' ' + url,handler),
+  ]));
+  const doc = { id:randomUUID(), page_count:3, notes_zh:'', notes_en:'' };
+  let gate;
+  class HttpError extends Error { constructor(status,message) { super(message); this.status=status; } }
+  const registration = registerPluginApi({
+    app:router, reader:router, revoke:router, dataDir:tmpdir(), db:{prepare:()=>({})},
+    readingDocument:async () => { const wait = gate; gate = null; await wait; return doc; },
+    serializeDocument: value => value, objectBody: value => value, pageValue: value => value, HttpError,
+  });
+  t.after(() => registration.close());
+  const params = {sessionId:randomUUID()}, response = {json:value=>value};
+  const post = page => routes.get('post /api/reader-sessions/:sessionId')({
+    params, body:sessionBody(doc,{page}),
+  }, response);
+  const read = async () => {
+    let value;
+    await routes.get('get /api/reader-context')({query:params},{json:body=>{ value=body; }});
+    return value;
+  };
+  const revoke = () => routes.get('delete /api/reader-sessions/:sessionId')({params},response);
+  for (const replace of [true,false]) {
+    const waiting = Promise.withResolvers();
+    gate = waiting.promise;
+    const older = post(1);
+    if (replace) await post(3);
+    else revoke();
+    waiting.resolve();
+    await assert.rejects(older,error=>error.status===409);
+    if (replace) assert.equal((await read()).page,3);
+    else await assert.rejects(read(),error=>error.status===404);
+  }
+  t.mock.timers.enable({apis:['Date'],now:1_000_000});
+  await post(2);
+  const waiting = Promise.withResolvers();
+  gate = waiting.promise;
+  const lateRead = read();
+  t.mock.timers.tick(30_010);
+  waiting.resolve();
+  await assert.rejects(lateRead,error=>error.status===409);
+  await assert.rejects(read(),error=>error.status===404);
+  const stalled = Promise.withResolvers();
+  gate = stalled.promise;
+  const latePublish = post(1);
+  t.mock.timers.tick(30_010);
+  stalled.resolve();
+  await assert.rejects(latePublish,error=>error.status===409);
+  await assert.rejects(read(),error=>error.status===404);
+});

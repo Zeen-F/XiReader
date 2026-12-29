@@ -70,7 +70,13 @@ export function createReadingPositionQueue({ save, scope, onError = () => {}, on
         const snapshot = { page: entry.page, token: entry.token, revision: entry.revision };
         let result;
         try { result = await save(entry.id, snapshot.page, { ...snapshot.token, keepalive: true }); }
-        catch (error) { if (error.status === 409) separateCopiedWriter(entry, snapshot); throw error; }
+        catch (error) {
+          // A newer page already has a higher sequence. Let it through even if
+          // an old response timed out. Never generate another write for that old page.
+          if (error.name === 'TimeoutError' && entry.revision !== snapshot.revision) continue;
+          if (error.status === 409) separateCopiedWriter(entry, snapshot);
+          throw error;
+        }
         if (result?.positionStale) {
           separateCopiedWriter(entry, snapshot);
           throw new Error('同一阅读窗口已有较新的位置保存，当前页码已保留，请重新翻页后重试。');

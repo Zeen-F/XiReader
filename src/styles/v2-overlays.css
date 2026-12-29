@@ -1,0 +1,263 @@
+/* ==================== PDF DIRECT HIGHLIGHT CLICK POPOVER ==================== */
+.pdf-highlight-popover {
+  position: fixed;
+  z-index: 46;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-float);
+  max-width: calc(100vw - 24px);
+  flex-wrap: wrap;
+}
+
+.highlight-popover-colors {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 2px;
+}
+
+.highlight-popover-colors .v2-hl-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+  color: #191c20;
+}
+
+.highlight-popover-colors .v2-hl-dot[aria-pressed="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 1.5px;
+}
+
+.highlight-popover-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--line-strong);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.highlight-popover-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.highlight-popover-btn.icon-only {
+  padding: 0 6px;
+  color: var(--ink-2);
+}
+
+.highlight-popover-btn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.highlight-popover-btn.danger {
+  color: var(--error-ink);
+}
+
+.highlight-popover-btn.danger:hover {
+  background: var(--error-bg);
+  color: var(--error-ink);
+}
+
+.highlight-popover-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.pdf-highlight-popover.is-rich-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  width: min(440px, calc(100vw - 24px));
+  border-left-width: 3.5px;
+  overflow: hidden;
+  flex-wrap: nowrap;
+}
+
+.pdf-highlight-popover.is-rich-preview.border-yellow { border-left-color: var(--hl-yellow-solid); }
+.pdf-highlight-popover.is-rich-preview.border-green { border-left-color: var(--hl-green-solid); }
+.pdf-highlight-popover.is-rich-preview.border-blue { border-left-color: var(--hl-blue-solid); }
+.pdf-highlight-popover.is-rich-preview.border-purple { border-left-color: var(--hl-purple-solid); }
+.pdf-highlight-popover.is-rich-preview.border-orange { border-left-color: var(--hl-orange-solid); }
+.pdf-highlight-popover.is-rich-preview.border-pink { border-left-color: var(--hl-pink-solid); }
+
+.highlight-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--line);
+  background: var(--subtle);
+  flex-wrap: wrap;
+}
+
+.highlight-popover-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.highlight-popover-body {
+  padding: 10px 13px 12px;
+  overflow-y: auto;
+  overflow-x: auto;
+  max-height: min(340px, 46dvh);
+  font-size: 13px;
+  line-height: 1.72;
+  color: var(--ink);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.highlight-popover-body > :first-child {
+  margin-top: 0;
+}
+
+.highlight-popover-body > :last-child {
+  margin-bottom: 0;
+}
+
+/* ==================== GLOBAL ⌘K COMMAND PALETTE ==================== */
+.cmd-palette-backdrop {
+  align-items: flex-start;
+  padding-top: 11vh;
+}
+
+.cmd-palette-box {
+  width: 560px;
+  max-width: 92vw;
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-float);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.cmd-palette-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.cmd-palette-icon {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.cmd-palette-input-row input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13.5px;
+  outline: none;
+}
+
+.cmd-palette-list {
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.cmd-palette-group {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 6px 8px 3px;
+}
+
+.cmd-palette-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  border-radius: 7px;
+  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  font-size: 12.5px;
+}
+
+.cmd-palette-item.selected,
+.cmd-palette-item:hover {
+  background: var(--active-row);
+  color: var(--accent);
+}
+
+.cmd-palette-item-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.cmd-palette-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmd-palette-item-meta {
+  font-family: "SF Mono", ui-monospace, monospace;
+  font-size: 11px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.cmd-palette-empty {
+  margin: 0;
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.cmd-palette-footer {
+  padding: 7px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--side);
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* Keep reference text readable without pushing the confirmation out of the dialog. */
+.knowledge-answer { max-height: 38vh; overflow: auto; overflow-wrap: anywhere; margin: 12px 0; }
+.knowledge-answer summary { cursor: pointer; padding-block: 5px; }
+.knowledge-answer p, .knowledge-original { white-space: pre-wrap; line-height: 1.65; }
+.knowledge-original { margin: 8px 0; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }

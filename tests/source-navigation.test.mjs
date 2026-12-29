@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { readSourceLink, sourceLinkSearch, validSourceRects, createReadingHistory } from '../shared/source-navigation.mjs';
 import { createApp } from '../server/app.mjs';
-import { bookmarkedPdf } from './fixtures/toc-browser.mjs';
+import { readerLayoutPdf, readerLayoutText } from './fixtures/reader-layout.mjs';
 
 const id=randomUUID(),captureId=randomUUID(),sha='b'.repeat(64);
 const source={documentId:id,page:3,pdfSha256:sha,captureId};
@@ -93,21 +93,24 @@ test('capture return resolves only intact manifests and original PDF identities'
   t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await runtime.close();await rm(root,{recursive:true,force:true});});
   const base=`http://127.0.0.1:${server.address().port}/api`;
   const request=(path,body)=>fetch(`${base}${path}`,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
-  const bytes=bookmarkedPdf(),pdfPath=join(vaultDir,'source.pdf');await writeFile(pdfPath,bytes);
+  const bytes=readerLayoutPdf({pageCount:6,variant:'knowledge'});
+  const offset=bytes.indexOf(readerLayoutText(6));assert.notEqual(offset,-1);
+  bytes.write('VDD = 1.2 V'.padEnd(readerLayoutText(6).length),offset,'ascii');
+  const pdfPath=join(vaultDir,'source.pdf');await writeFile(pdfPath,bytes);
   const opened=await request('/vault/pdfs/open',{path:'source.pdf'});assert.equal(opened.status,201);
   const doc=(await opened.json()).document;
-  const payload={requestId:randomUUID(),documentId:doc.id,page:3,rects:[{x:.1,y:.2,width:.3,height:.4}],quote:'Synthetic source only',comment:'A local return point'};
+  const payload={requestId:randomUUID(),documentId:doc.id,page:6,rects:[{x:.1,y:.2,width:.3,height:.4}],quote:'VDD = 1.2 V',comment:'A local return point'};
   const exported=await request('/integrations/knowledge/export',payload);assert.equal(exported.status,201);
   const folder=join(vaultDir,(await exported.json()).relativePath),manifestFile=join(folder,'manifest.json'),original=await readFile(manifestFile,'utf8');
   const route=`/integrations/knowledge/capture/${payload.requestId}`;
   const result=await request(route);assert.equal(result.status,200);
-  assert.deepEqual(await result.json(),{id:payload.requestId,documentId:doc.id,pdfSha256:createHash('sha256').update(bytes).digest('hex'),page:3,rects:payload.rects});
+  assert.deepEqual(await result.json(),{id:payload.requestId,documentId:doc.id,pdfSha256:createHash('sha256').update(bytes).digest('hex'),page:6,rects:payload.rects});
   assert.equal((await request(`/integrations/knowledge/capture/${randomUUID()}`)).status,404);
   assert.equal((await request('/integrations/knowledge/capture/invalid')).status,400);
   const manifest=JSON.parse(original);
   for(const patch of [
     value=>value.source.pdfSha256='0'.repeat(64),value=>value.id=randomUUID(),value=>value.source.page=999,
-    value=>value.source.rects[0].x=.99,value=>value.source.quote='changed quote',value=>value.source.documentId=randomUUID(),
+    value=>value.source.rects[0].x=.99,value=>value.source.quote='VDD = 1.8 V',value=>value.comment+='!',value=>delete value.requestHash,value=>value.source.documentId=randomUUID(),
     value=>value.schema='unknown/v2',value=>value.createdAt='invalid',value=>value.image={file:'../../source.pdf',mime:'image/png',sha256:sha},
   ]){const changed=structuredClone(manifest);patch(changed);await writeFile(manifestFile,JSON.stringify(changed));assert.equal((await request(route)).status,409);}
   await writeFile(manifestFile,original);await writeFile(pdfPath,Buffer.concat([bytes,Buffer.from('\n% changed original')]));

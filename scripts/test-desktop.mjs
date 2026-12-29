@@ -218,6 +218,8 @@ try {
   assert.equal(pdfHash(await readFile(path.join(settings.dataDir, 'pdfs', document.id + '.pdf'))), originalHash);
   delete env.PAPERDESK_DESKTOP_PORT; // Recover the saved local origin and its drafts.
   page = await launch();
+  await expect(page.locator('.note-reading .codex-md-heading')).toHaveText('桌面验收');
+  await page.locator('.note-modes').getByRole('button', { name: '编辑' }).click();
   await expect(editor = page.getByRole('textbox', { name: '笔记', exact: true })).toHaveValue(finalNotes);
   assert.equal((await request(`/documents/${document.id}`)).annotations.length, 1);
   console.log('PASS: Markdown export and immediate quit/restart preserve original PDF, unsaved text and annotations');
@@ -246,6 +248,7 @@ try {
     await closed; application = null;
     await assert.rejects(fetch(stoppedUrl + '/api/health', { signal: AbortSignal.timeout(1000) }));
     page = await launch();
+    await page.locator('.note-modes').getByRole('button', { name: '编辑' }).click();
     editor = page.getByRole('textbox', { name: '笔记', exact: true });
     await expect(editor).toHaveValue(finalNotes);
     console.log('PASS: single-instance launch, native window close/service stop and restart preserve saved notes');

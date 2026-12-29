@@ -139,7 +139,7 @@ test('kind, quote and one-rectangle validation cannot create ambiguous region an
     { rects: [{ ...rect, width: 0 }] }, { rects: [{ ...rect, height: -0.1 }] },
     { rects: [{ ...rect, y: 0.8 }] }, { rects: [{ ...rect, x: null }] },
     { rects: [{ ...rect, x: '0.1' }] }, { rects: [{ ...rect, extra: 1 }] },
-    { page: 0 }, { page: 2 }, { color: 'blue' }, { comment: null },
+    { page: 0 }, { page: 2 }, { color: 'magenta' }, { comment: null },
   ]) await expectError(await app.request(endpoint, { method: 'POST', body: { ...valid, ...patch } }));
   const { kind: omittedKind, ...withoutKind } = valid;
   await expectError(await app.request(endpoint, { method: 'POST', body: withoutKind }));
